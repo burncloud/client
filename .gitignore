@@ -1,0 +1,11 @@
+/target
+/.olama
+*.gguf
+*.partial
+.env
+.DS_Store
+/.ruff_cache
+*.ticket
+*.swarm.*
+*.transfer.lock
+identity.key
