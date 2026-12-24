@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::{
     Json, Router,
     body::{Body, Bytes},
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -28,12 +28,21 @@ pub struct App {
 
 pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Router {
     let mut app = Router::new()
-        .route("/", get(|| async { "Olama is running" }))
+        .route("/", get(|| async { "BurnCloud Node is running" }))
         .route("/ui", get(ui))
         .route("/ui/", get(ui))
         .route(
             "/api/version",
             get(|| async { Json(json!({"version":env!("CARGO_PKG_VERSION")})) }),
+        )
+        .route(
+            "/api/runtime",
+            get(|| async {
+                Json(
+                    json!({"runtime":"burncloud-node","product":"BurnCloud Node","version":env!("CARGO_PKG_VERSION"),
+                "inference":cfg!(feature="inference")}),
+                )
+            }),
         )
         .route("/api/tags", get(list))
         .route("/api/ps", get(ps))
@@ -43,6 +52,7 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
         )
         .route("/v1/models", get(list))
         .route("/v1/models/{*name}", get(model_info))
+        .route("/api/import", post(import))
         .route("/api/blobs/{digest}", head(exists).post(upload))
         .route("/api/delete", delete(request));
     for path in [
@@ -52,6 +62,7 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
         "/api/p2p/unshare",
         "/api/p2p/fetch",
         "/api/show",
+        "/api/verify",
         "/api/copy",
         "/api/create",
         "/api/pull",
@@ -195,7 +206,7 @@ async fn list(State(app): State<App>, uri: Uri) -> Response {
             json(if openai {
                 json!({"object":"list","data":records})
             } else {
-                json!({"models":records})
+                json!({"models":records,"inference":cfg!(feature="inference"),"registry":app.store.registry_enabled()})
             })
         }
     }
@@ -215,6 +226,40 @@ async fn ps(State(app): State<App>) -> Response {
     {
         let _ = app;
         json(json!({"models":[]}))
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    model: String,
+    sha256: Option<String>,
+}
+
+async fn import(
+    State(app): State<App>,
+    Query(q): Query<Import>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|s| s.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|size| size > 1 << 40)
+    {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let Ok(_slot) = SLOTS.try_acquire() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error":"two imports already active"})),
+        )
+            .into_response();
+    };
+    match app.store.import(&q.model, q.sha256.as_deref(), body).await {
+        Ok(v) => json(v),
+        Err(e) => failure("/api/import", e),
     }
 }
 
@@ -312,6 +357,7 @@ async fn dispatch(app: App, path: &str, b: Value) -> Result<Response> {
     normalize(&name)?;
     match path {
         "/api/show" => Ok(json(show(s.get(&name).await?))),
+        "/api/verify" => crate::verification::verify(s, &name).await,
         "/api/delete" => {
             #[cfg(feature = "inference")]
             let model = s.get(&name).await?;
@@ -328,16 +374,12 @@ async fn dispatch(app: App, path: &str, b: Value) -> Result<Response> {
             s.remove(&name).await?;
             Ok(json(json!({})))
         }
-        "/api/create" => {
-            create(s, &name, &b).await?;
-            let v = json!({"status":"success"});
-            if b["stream"] == false {
-                Ok(json(v))
-            } else {
-                Ok(frames(false, Body::from(format!("{v}\n"))))
-            }
-        }
+        "/api/create" => create(s, &name, &b).await,
         "/api/pull" | "/api/push" => {
+            ensure!(
+                b["if_missing"].is_null() || b["if_missing"].is_boolean(),
+                "if_missing must be a boolean"
+            );
             ensure!(
                 b["insecure"] != true,
                 "configure an explicit server-side registry"
@@ -350,12 +392,28 @@ async fn dispatch(app: App, path: &str, b: Value) -> Result<Response> {
                 b["p2p"] != false || b["tickets"].is_null() || b["tickets"] == json!([]),
                 "cannot supply tickets with p2p disabled"
             );
+            if !b["url"].is_null() || !b["digest"].is_null() {
+                ensure!(
+                    path == "/api/pull" && b["tickets"].is_null() && b["p2p"] != true,
+                    "direct download cannot be combined with registry push or peers"
+                );
+                field(&b, "url")?;
+                field(&b, "digest")?;
+            }
             transfer(s.clone(), name, path, b).await
         }
         _ => {
             #[cfg(feature = "inference")]
             {
                 let m = s.get(&name).await?;
+                if matches!(
+                    path,
+                    "/api/generate" | "/api/chat" | "/api/embed" | "/api/embeddings"
+                ) && !b["expected_digest"].is_null()
+                    && b["expected_digest"].as_str() != Some(m.digest.as_str())
+                {
+                    return Ok(crate::verification::changed());
+                }
                 protocol::infer(app, m, path, b, &name).await
             }
             #[cfg(not(feature = "inference"))]
@@ -366,7 +424,7 @@ async fn dispatch(app: App, path: &str, b: Value) -> Result<Response> {
     }
 }
 
-async fn create(s: &Store, name: &str, b: &Value) -> Result<()> {
+async fn create(s: &Store, name: &str, b: &Value) -> Result<Response> {
     for k in [
         "quantize",
         "quantization",
@@ -384,9 +442,16 @@ async fn create(s: &Store, name: &str, b: &Value) -> Result<()> {
                 .next()
                 .and_then(Value::as_str)
                 .context("missing file digest")?;
+            let mut blob = tokio::fs::File::open(s.path(digest)?)
+                .await
+                .context("upload the blob before creating a model")?;
+            use sha2::Digest;
             ensure!(
-                s.path(digest)?.is_file(),
-                "upload the blob before creating a model"
+                format!(
+                    "sha256:{:x}",
+                    crate::store::hash_file(&mut blob).await?.finalize()
+                ) == digest,
+                "cached blob SHA-256 mismatch. Re-upload the file before creating a model"
             );
             Model {
                 digest: digest.into(),
@@ -395,6 +460,9 @@ async fn create(s: &Store, name: &str, b: &Value) -> Result<()> {
         }
         _ => bail!("use from with an existing model, or files with one uploaded GGUF digest"),
     };
+    if !b["expected_digest"].is_null() && b["expected_digest"].as_str() != Some(&m.digest) {
+        return Ok(crate::verification::changed());
+    }
     m.name = name.into();
     for (key, target) in [("system", &mut m.system), ("template", &mut m.template)] {
         if let Some(x) = b.get(key).filter(|v| !v.is_null()) {
@@ -430,7 +498,21 @@ async fn create(s: &Store, name: &str, b: &Value) -> Result<()> {
     if !m.template.is_empty() {
         gotmpl::Template::new("check").parse(&m.template)?;
     }
-    s.put(m).await
+    ensure!(
+        b["if_missing"].is_null() || b["if_missing"].is_boolean(),
+        "if_missing must be a boolean"
+    );
+    if b["if_missing"] == true {
+        s.put_checked(m, false).await?;
+    } else {
+        s.put(m).await?;
+    }
+    let v = json!({"status":"success"});
+    if b["stream"] == false {
+        Ok(json(v))
+    } else {
+        Ok(frames(false, Body::from(format!("{v}\n"))))
+    }
 }
 
 async fn transfer(store: Store, name: String, path: &str, b: Value) -> Result<Response> {
@@ -441,6 +523,10 @@ async fn transfer(store: Store, name: String, path: &str, b: Value) -> Result<Re
     let task = tokio::spawn(async move {
         if push {
             store.push(&name, tx).await
+        } else if !fetch && !b["url"].is_null() {
+            store
+                .pull_url(&name, field(&b, "url")?, field(&b, "digest")?, tx)
+                .await
         } else if fetch {
             store
                 .network
@@ -448,7 +534,13 @@ async fn transfer(store: Store, name: String, path: &str, b: Value) -> Result<Re
                 .await
         } else {
             store
-                .pull_with(&name, tx, b["p2p"] != false, &b["tickets"])
+                .pull_with(
+                    &name,
+                    tx,
+                    b["p2p"] != false,
+                    &b["tickets"],
+                    b["if_missing"] == true,
+                )
                 .await
         }
     });

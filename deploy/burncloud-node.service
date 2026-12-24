@@ -1,0 +1,18 @@
+[Unit]
+Description=BurnCloud Node local model service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=%h/.local/lib/burncloud-node/burncloud serve
+EnvironmentFile=%h/.config/burncloud-node/service.env
+UMask=0077
+NoNewPrivileges=true
+KillSignal=SIGINT
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -23,7 +23,7 @@ print(
     anthropic.__version__,
     importlib.metadata.version("ollama"),
 )
-base = os.environ.get("OLAMA_HOST", "127.0.0.1:11434").rstrip("/")
+base = os.environ.get("BURNCLOUD_HOST", os.environ.get("OLAMA_HOST", "127.0.0.1:11434")).rstrip("/")
 if "://" not in base:
     base = "http://" + base
 if urlparse(base).hostname not in ("localhost", "127.0.0.1", "::1"):

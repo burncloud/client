@@ -1,5 +1,6 @@
 //! The client talks to the same API used by third-party applications.
-//! Only `create` opens local files, and only on the client machine.
+//! Local GGUFs and Modelfiles are opened on the client, never by server path.
+mod deploy;
 use crate::modelfile;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -14,10 +15,10 @@ use tokio_util::io::ReaderStream;
 
 #[derive(Parser)]
 #[command(
-    name = "olama",
+    name = "burncloud",
     version,
-    about = "Run and manage GGUF language models",
-    after_help = "Examples:\n  olama serve\n  olama run smollm2:135m 'Hello!'\n  olama create assistant -f ./Modelfile\n  olama show assistant --modelfile\n  olama p2p status"
+    about = "BurnCloud Node — run and manage GGUF language models",
+    after_help = "Examples:\n  burncloud serve\n  burncloud deploy local --file ./model.gguf --keep-alive 30m\n  burncloud run local 'Hello!'\n  burncloud create assistant -f ./Modelfile\n  burncloud show assistant --modelfile\n  burncloud p2p status"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -28,6 +29,9 @@ struct Cli {
 enum Command {
     /// Start the HTTP server
     Serve,
+    /// Run a local GGUF directly in this process. No server, store or network
+    #[cfg(feature = "inference")]
+    Infer(crate::direct::Infer),
     /// Create a model from a Modelfile
     Create {
         model: String,
@@ -38,13 +42,27 @@ enum Command {
     Show(Show),
     /// Run once, read a pipe, or start an interactive conversation
     Run(Run),
+    /// Install if missing, verify the local weights and preload the model
+    Deploy(deploy::Deploy),
     /// Create a text embedding
-    Embed { model: String, input: Vec<String> },
+    Embed {
+        model: String,
+        /// Import a local GGUF without contacting the registry
+        #[arg(short, long, value_name = "GGUF")]
+        file: Option<PathBuf>,
+        input: Vec<String>,
+    },
     /// Unload a running model
     Stop { model: String },
-    /// Download a model using the registry and matching peer sources
+    /// Download a model from a registry and peers, or a pinned HTTPS URL
     Pull {
         model: String,
+        /// Download a GGUF directly without using a registry or replacing a model
+        #[arg(long = "url", value_name = "HTTPS_URL", requires = "sha256", conflicts_with_all = ["peer","no_p2p"])]
+        source_url: Option<String>,
+        /// Expected file SHA-256 from a trusted source
+        #[arg(long, value_name = "HEX", requires = "source_url")]
+        sha256: Option<String>,
         /// Use a private ticket for this download. Repeat for more peers or use - for stdin
         #[arg(long, value_name = "TICKET", conflicts_with = "no_p2p")]
         peer: Vec<String>,
@@ -141,6 +159,9 @@ struct Show {
 #[derive(Args)]
 struct Run {
     model: String,
+    /// Import a local GGUF and keep the session independent of the registry
+    #[arg(short, long, value_name = "GGUF")]
+    file: Option<PathBuf>,
     prompt: Vec<String>,
     /// Output format, "json" or an inline JSON schema
     #[arg(long)]
@@ -170,6 +191,10 @@ pub async fn run() -> Result<()> {
         Cli::command().print_help()?;
         return Ok(());
     };
+    #[cfg(feature = "inference")]
+    if let Command::Infer(args) = command {
+        return args.run().await;
+    }
     if matches!(command, Command::Serve) {
         return crate::serve().await;
     }
@@ -184,7 +209,7 @@ pub async fn run() -> Result<()> {
             .is_some_and(reqwest::Error::is_connect)
         {
             err.context(format!(
-                "cannot connect to {}. Start the service with `olama serve`",
+                "cannot connect to {}. Start the service with `burncloud serve`",
                 crate::base_url()
             ))
         } else {
@@ -194,15 +219,34 @@ pub async fn run() -> Result<()> {
 }
 
 async fn dispatch(client: &Client, command: Command) -> Result<()> {
+    // The compatible API may be occupied by a different product. Never send
+    // local files, prompts or mutating operations before checking the daemon.
+    let identity = client
+        .get(url("runtime"))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await?;
+    ensure!(
+        identity.status() == StatusCode::OK
+            && identity
+                .json::<Value>()
+                .await
+                .is_ok_and(|r| r["runtime"] == "burncloud-node"),
+        "expected a BurnCloud Node server. Start burncloud serve on an unused BURNCLOUD_HOST"
+    );
     match command {
+        #[cfg(feature = "inference")]
+        Command::Infer(_) => unreachable!(),
         Command::Serve => unreachable!(),
         Command::Create { model, file } => create(client, &model, &file).await?,
         Command::Run(args) => run_model(client, args).await?,
-        Command::Embed { model, input } => {
+        Command::Deploy(args) => args.execute(client).await?,
+        Command::Embed { model, file, input } => {
             let text = prompt(&input)?;
             ensure!(!text.is_empty(), "supply text as an argument or on stdin");
-            ensure_model(client, &model).await?;
-            embed(client, &json!({"model":model}), &text).await?;
+            let mut body = json!({"model":model});
+            deploy::prepare_input(client, &model, file.as_deref(), &mut body).await?;
+            embed(client, &body, &text).await?;
         }
         Command::Stop { model } => {
             let reply = send_json(client.post(url("generate")).json(&json!({
@@ -218,14 +262,14 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
             model,
             peer,
             no_p2p,
+            source_url,
+            sha256,
         } => {
-            let mut body = json!({"model":model});
-            if no_p2p {
-                body["p2p"] = json!(false);
-            }
-            if !peer.is_empty() {
-                body["tickets"] = json!(read_tickets(peer, io::stdin().lock())?);
-            }
+            let body = if let Some(source) = source_url {
+                direct_request(&model, &source, &sha256.context("missing --sha256")?)?
+            } else {
+                download_request(&model, peer, no_p2p)?
+            };
             transfer(client, "pull", body).await?;
         }
         Command::P2p(action) => peer_command(client, action).await?,
@@ -279,10 +323,10 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
             show(&info, field.unwrap_or(""))?;
         }
         Command::Version => {
-            println!("olama client {}", env!("CARGO_PKG_VERSION"));
+            println!("BurnCloud Node client {}", env!("CARGO_PKG_VERSION"));
             let server = send_json(client.get(url("version"))).await?;
             println!(
-                "olama server {}",
+                "BurnCloud Node server {}",
                 server["version"]
                     .as_str()
                     .context("missing server version")?
@@ -290,6 +334,36 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn direct_request(model: &str, source: &str, sha256: &str) -> Result<Value> {
+    let parsed = reqwest::Url::parse(source).context("expected a valid HTTPS URL")?;
+    ensure!(
+        parsed.scheme() == "https"
+            && parsed.host_str().is_some()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.fragment().is_none(),
+        "use an HTTPS URL without a user name, password or fragment"
+    );
+    let value = sha256.strip_prefix("sha256:").unwrap_or(sha256);
+    let digest = format!("sha256:{}", value.to_ascii_lowercase());
+    ensure!(
+        is_digest(&digest),
+        "expected 64 hexadecimal digits in --sha256"
+    );
+    Ok(json!({"model":model, "url":source,"digest":digest,"if_missing":true}))
+}
+
+fn download_request(model: &str, peer: Vec<String>, no_p2p: bool) -> Result<Value> {
+    let mut body = json!({"model":model});
+    if no_p2p {
+        body["p2p"] = json!(false);
+    }
+    if !peer.is_empty() {
+        body["tickets"] = json!(read_tickets(peer, io::stdin().lock())?);
+    }
+    Ok(body)
 }
 
 fn read_tickets(source: Vec<String>, input: impl Read) -> Result<Vec<String>> {
@@ -570,56 +644,72 @@ async fn ensure_model(client: &Client, model: &str) -> Result<Value> {
     let show_request = || client.post(url("show")).json(&json!({"model":model}));
     let response = show_request().send().await?;
     if response.status() == StatusCode::NOT_FOUND {
-        transfer(client, "pull", json!({"model":model})).await?;
+        transfer(client, "pull", json!({"model":model,"if_missing":true})).await?;
         send_json(show_request()).await
     } else {
         checked_record(&check(response).await?.bytes().await?)
     }
 }
 
-async fn upload(client: &Client, path: &Path) -> Result<String> {
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    let info = file.metadata().await?;
-    ensure!(info.is_file(), "expected a GGUF file");
-    let mut magic = [0u8; 4];
-    file.read_exact(&mut magic).await?;
-    ensure!(
-        &magic == b"GGUF",
-        "{} does not contain GGUF data",
-        path.display()
-    );
-    let mut hash = Sha256::new();
-    hash.update(magic);
-    let mut buf = vec![0u8; 1024 * 1024];
-    loop {
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
+struct LocalWeight {
+    file: tokio::fs::File,
+    digest: String,
+    len: u64,
+}
+
+impl LocalWeight {
+    async fn open(path: &Path) -> Result<Self> {
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .with_context(|| format!("cannot open {}", path.display()))?;
+        let info = file.metadata().await?;
+        ensure!(info.is_file(), "expected a GGUF file");
+        let mut magic = [0u8; 4];
+        file.read_exact(&mut magic).await?;
+        ensure!(
+            &magic == b"GGUF",
+            "{} does not contain GGUF data",
+            path.display()
+        );
+        let mut hash = Sha256::new();
+        hash.update(magic);
+        let mut buf = vec![0u8; 1024 * 1024];
+        loop {
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
         }
-        hash.update(&buf[..n]);
+        let digest = format!("sha256:{}", hex::encode(hash.finalize()));
+        Ok(Self {
+            file,
+            digest,
+            len: info.len(),
+        })
     }
-    let digest = format!("sha256:{}", hex::encode(hash.finalize()));
-    let target = url(&format!("blobs/{digest}"));
-    let head = client.head(&target).send().await?;
-    if head.status() == StatusCode::NOT_FOUND {
-        eprintln!("uploading {} ({})", path.display(), size(info.len()));
-        file.rewind().await?;
-        let stream = ReaderStream::with_capacity(file, 256 * 1024);
-        check(
-            client
-                .post(target)
-                .header(reqwest::header::CONTENT_LENGTH, info.len())
-                .body(reqwest::Body::wrap_stream(stream))
-                .send()
-                .await?,
-        )
-        .await?;
-    } else {
-        check(head).await?;
+
+    async fn upload(mut self, client: &Client, path: &Path) -> Result<String> {
+        let target = url(&format!("blobs/{}", self.digest));
+        let head = client.head(&target).send().await?;
+        if head.status() == StatusCode::NOT_FOUND {
+            eprintln!("uploading {} ({})", path.display(), size(self.len));
+            self.file.rewind().await?;
+            let stream = ReaderStream::with_capacity(self.file, 256 * 1024);
+            check(
+                client
+                    .post(target)
+                    .header(reqwest::header::CONTENT_LENGTH, self.len)
+                    .body(reqwest::Body::wrap_stream(stream))
+                    .send()
+                    .await?,
+            )
+            .await?;
+        } else {
+            check(head).await?;
+        }
+        Ok(self.digest)
     }
-    Ok(digest)
 }
 
 fn is_digest(name: &str) -> bool {
@@ -648,7 +738,10 @@ async fn create(client: &Client, model: &str, file: &Path) -> Result<()> {
             .file_name()
             .and_then(|x| x.to_str())
             .context("invalid model filename")?;
-        let digest = upload(client, &path).await?;
+        let digest = LocalWeight::open(&path)
+            .await?
+            .upload(client, &path)
+            .await?;
         Some(json!({(name): digest}))
     } else {
         ensure_model(client, source).await?;
@@ -869,6 +962,9 @@ fn saved_session(
         "model":name, "from":body["model"], "parameters":body["options"],
         "messages":history,
     });
+    if let Some(digest) = body["expected_digest"].as_str() {
+        request["expected_digest"] = json!(digest);
+    }
     if let Some(value) = system {
         request["system"] = json!(value);
     }
@@ -894,7 +990,8 @@ async fn run_model(client: &Client, args: Run) -> Result<()> {
         "use --raw with a prompt or stdin"
     );
     let input = prompt(&args.prompt)?;
-    let mut info = ensure_model(client, &args.model).await?;
+    let mut info =
+        deploy::prepare_input(client, &args.model, args.file.as_deref(), &mut body).await?;
     if embedding_only(&info) && !interactive {
         return embed(client, &body, &input).await;
     }
@@ -924,7 +1021,7 @@ async fn run_model(client: &Client, args: Run) -> Result<()> {
                     }
                     "/load" if !arg.trim().is_empty() => {
                         let name = arg.trim();
-                        match ensure_model(client, name).await {
+                        match deploy::prepare_input(client, name, None, &mut body).await {
                             Ok(next) => {
                                 info = next;
                                 body["model"] = json!(name);
@@ -1066,27 +1163,86 @@ mod tests {
     fn cli_contract() {
         Cli::command().debug_assert();
         for line in [
-            "olama run demo --keepalive -1 --verbose hi there",
-            "olama show bot --modelfile",
-            "olama ls",
-            "olama rm bot other",
-            "olama create bot -f model.txt",
-            "olama run demo --num-predict 8 --raw hello",
-            "olama run bot hi --format json",
-            "olama pull demo --peer first --peer second",
-            "olama pull demo --no-p2p",
-            "olama p2p status --json",
-            "olama p2p share demo",
-            "olama p2p unshare demo",
-            "olama p2p add first second",
-            "olama p2p remove source",
-            "olama p2p fetch local-model -",
+            "burncloud deploy demo --file local.gguf --offline",
+            "burncloud run local --file local.gguf hello",
+            "burncloud embed vector -f embed.gguf hello",
+            "burncloud deploy demo --keep-alive -1 --json",
+            "burncloud deploy local --offline --verify-only",
+            "burncloud deploy local --peers-only --peer -",
+            "burncloud deploy demo --no-p2p --keepalive 90",
+            "burncloud run demo --keepalive -1 --verbose hi there",
+            "burncloud show bot --modelfile",
+            "burncloud ls",
+            "burncloud rm bot other",
+            "burncloud create bot -f model.txt",
+            "burncloud run demo --num-predict 8 --raw hello",
+            "burncloud run bot hi --format json",
+            "burncloud pull demo --peer first --peer second",
+            "burncloud pull demo --no-p2p",
+            "burncloud p2p status --json",
+            "burncloud p2p share demo",
+            "burncloud p2p unshare demo",
+            "burncloud p2p add first second",
+            "burncloud p2p remove source",
+            "burncloud p2p fetch local-model -",
         ] {
             Cli::try_parse_from(line.split_whitespace()).unwrap();
         }
-        assert!(Cli::try_parse_from(["olama", "show", "demo", "--system", "--template"]).is_err());
-        assert!(Cli::try_parse_from(["olama", "pull", "demo", "--no-p2p", "--peer", "-"]).is_err());
-        assert!(Cli::try_parse_from(["olama", "p2p", "fetch", "demo"]).is_err());
+        for flags in [
+            "--file local.gguf --peer -",
+            "--peer - --offline",
+            "--peer - --no-p2p",
+            "--peers-only",
+            "--verify-only --keep-alive 1h",
+            "--keep-alive 0",
+            "--keep-alive 0s",
+            "--keep-alive -2",
+            "--keep-alive typo",
+        ] {
+            let args = ["burncloud", "deploy", "demo"]
+                .into_iter()
+                .chain(flags.split_whitespace());
+            assert!(Cli::try_parse_from(args).is_err(), "{flags}");
+        }
+        assert!(
+            Cli::try_parse_from(["burncloud", "show", "demo", "--system", "--template"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["burncloud", "pull", "demo", "--no-p2p", "--peer", "-"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["burncloud", "p2p", "fetch", "demo"]).is_err());
+    }
+
+    #[test]
+    fn direct_download_requires_an_exclusive_source_and_a_digest() {
+        let source = "https://weights.test/demo.gguf";
+        let hash = "A".repeat(64);
+        let input = [
+            "burncloud",
+            "pull",
+            "demo",
+            "--url",
+            source,
+            "--sha256",
+            &hash,
+        ];
+        assert!(Cli::try_parse_from(input).is_ok());
+        assert!(Cli::try_parse_from(&input[..5]).is_err());
+        assert!(Cli::try_parse_from(input.into_iter().chain(["--peer", "-"])).is_err());
+        assert!(Cli::try_parse_from(input.into_iter().chain(["--no-p2p"])).is_err());
+        assert!(Cli::try_parse_from(["burncloud", "pull", "demo", "--sha256", &hash]).is_err());
+        let body = direct_request("demo", source, &hash).unwrap();
+        assert_eq!(
+            body["digest"],
+            format!("sha256:{}", hash.to_ascii_lowercase())
+        );
+        assert_eq!(body["if_missing"], true);
+        assert_eq!(body["url"], source);
+        assert!(direct_request("demo", source, "invalid").is_err());
+        assert!(direct_request("demo", "http://weights.test/model.gguf", &hash).is_err());
+        assert!(
+            direct_request("demo", "https://user:secret@weights.test/model.gguf", &hash).is_err()
+        );
     }
 
     #[test]
@@ -1105,7 +1261,7 @@ mod tests {
     fn saving_a_derived_chat_keeps_history_in_order() {
         let request = saved_session(
             "copy",
-            &json!({"model":"original", "options":{"temperature":0.2}}),
+            &json!({"model":"original","expected_digest":"pinned", "options":{"temperature":0.2}}),
             &json!({"messages":[{"role":"user","content":"saved"}]}),
             Some("new role"),
             &[json!({"role":"assistant","content":"reply"})],
@@ -1114,6 +1270,7 @@ mod tests {
         assert_eq!(request["messages"][1]["content"], "reply");
         assert_eq!(request["system"], "new role");
         assert_eq!(request["from"], "original");
+        assert_eq!(request["expected_digest"], "pinned");
         assert_eq!(request["parameters"]["temperature"], 0.2);
     }
 

@@ -11,7 +11,7 @@ use tokio::{
     process::{Child, Command},
 };
 
-const EXE: &str = env!("CARGO_BIN_EXE_olama");
+const EXE: &str = env!("CARGO_BIN_EXE_burncloud");
 
 struct Server {
     _child: Child,
@@ -22,23 +22,30 @@ struct Server {
 impl Server {
     async fn start() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let mut child = Command::new(EXE)
+        let mut cmd = Command::new(EXE);
+        for key in std::env::vars_os().map(|(name, _)| name) {
+            let var = key.to_string_lossy().to_ascii_lowercase();
+            if var.starts_with("burncloud_") || var.starts_with("olama_") {
+                cmd.env_remove(key);
+            }
+        }
+        let mut child = cmd
             .arg("serve")
-            .env("OLAMA_HOST", "127.0.0.1:0")
-            .env("OLAMA_MODELS", root.path().join("models"))
-            .env_remove("OLAMA_REGISTRY")
-            .env_remove("OLAMA_REGISTRY_TOKEN")
-            .env("OLAMA_P2P", "direct")
-            .env("OLAMA_P2P_PORT", "0")
-            .env("OLAMA_P2P_PARALLELISM", "4")
+            .env("BURNCLOUD_HOST", "127.0.0.1:0")
+            .env("BURNCLOUD_MODELS", root.path().join("models"))
+            .env_remove("BURNCLOUD_REGISTRY")
+            .env_remove("BURNCLOUD_REGISTRY_TOKEN")
+            .env("BURNCLOUD_P2P", "direct")
+            .env("BURNCLOUD_P2P_PORT", "0")
+            .env("BURNCLOUD_P2P_PARALLELISM", "4")
             .env("TOKIO_WORKER_THREADS", "2")
-            .env_remove("OLAMA_P2P_SOURCES")
-            .env_remove("OLAMA_P2P_UPLOAD_BPS")
-            .env_remove("OLAMA_P2P_DOWNLOAD_BPS")
-            .env("OLAMA_MAX_LOADED_MODELS", "2")
-            .env("OLAMA_MAX_QUEUE", "8")
-            .env("OLAMA_NUM_THREAD", "1")
-            .env_remove("OLAMA_DEBUG")
+            .env_remove("BURNCLOUD_P2P_SOURCES")
+            .env_remove("BURNCLOUD_P2P_UPLOAD_BPS")
+            .env_remove("BURNCLOUD_P2P_DOWNLOAD_BPS")
+            .env("BURNCLOUD_MAX_LOADED_MODELS", "2")
+            .env("BURNCLOUD_MAX_QUEUE", "8")
+            .env("BURNCLOUD_NUM_THREAD", "1")
+            .env_remove("BURNCLOUD_DEBUG")
             .stdin(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -66,7 +73,7 @@ impl Server {
     }
     async fn cli(&self, args: &[&str]) -> Result<String> {
         let result = Command::new(EXE)
-            .env("OLAMA_HOST", &self.url)
+            .env("BURNCLOUD_HOST", &self.url)
             .args(args)
             .stdin(Stdio::null())
             .current_dir(self.root.path())
@@ -107,8 +114,18 @@ async fn http_boundaries_and_cli() -> Result<()> {
             .await?
             .contains(env!("CARGO_PKG_VERSION"))
     );
+    let runtime = s
+        .client
+        .get(format!("{}/api/runtime", s.url))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    assert_eq!(runtime["runtime"], "burncloud-node");
+    assert_eq!(runtime["product"], "BurnCloud Node");
+    assert_eq!(runtime["version"], env!("CARGO_PKG_VERSION"));
     let ui = s.client.get(format!("{}/ui", s.url)).send().await?;
-    assert!(ui.text().await?.contains("<title>Olama</title>"));
+    assert!(ui.text().await?.contains("<title>BurnCloud Node</title>"));
     let url = format!("{}/api/show", s.url);
     for (data, status) in [
         ("bad", 400),
@@ -157,10 +174,13 @@ async fn http_boundaries_and_cli() -> Result<()> {
 
 #[tokio::test]
 #[cfg(feature = "inference")]
-#[ignore = "set OLAMA_TEST_CHAT and OLAMA_TEST_EMBED to SmolLM2 135M and all-minilm GGUF paths"]
+#[ignore = "set BURNCLOUD_TEST_CHAT and BURNCLOUD_TEST_EMBED to SmolLM2 135M and all-minilm GGUF paths"]
 async fn real_models() -> Result<()> {
     let s = Server::start().await?;
-    for (key, name) in [("OLAMA_TEST_CHAT", "demo"), ("OLAMA_TEST_EMBED", "vector")] {
+    for (key, name) in [
+        ("BURNCLOUD_TEST_CHAT", "demo"),
+        ("BURNCLOUD_TEST_EMBED", "vector"),
+    ] {
         let path = PathBuf::from(std::env::var(key)?).canonicalize()?;
         let file = format!(
             "FROM {}\nPARAMETER num_thread 1\n",
@@ -169,6 +189,15 @@ async fn real_models() -> Result<()> {
         std::fs::write(s.root.path().join("Modelfile"), file)?;
         s.cli(&["create", name]).await?;
     }
+    // The manifest must still identify the exact weight verified by deploy.
+    let verified = s.post("/api/verify", json!({"model":"demo"})).await?;
+    assert_eq!(verified["verified"], true);
+    let bad = s.client.post(format!("{}/api/generate",s.url))
+        .json(&json!({"model":"demo","stream":false,"expected_digest":format!("sha256:{}", "0".repeat(64))}))
+        .send().await?;
+    assert_eq!(bad.status(), 409);
+    assert_eq!(bad.json::<Value>().await?["code"], "model_changed");
+    assert_eq!(s.models().await?["models"], json!([]));
     s.cli(&["cp", "demo", "alias"]).await?;
     s.cli(&["rm", "demo"]).await?;
     let exported = s.cli(&["show", "alias", "--modelfile"]).await?;

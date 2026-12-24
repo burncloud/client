@@ -6,8 +6,8 @@ use anyhow::{Context, Result, bail, ensure};
 use iroh::{
     Endpoint, EndpointAddr, NetReportConfig, RelayMode, SecretKey, TransportAddr,
     endpoint::{
-        BindOpts, Connection, PortmapperConfig, QuicTransportConfig, RecvStream, SendStream,
-        presets,
+        BindOpts, ConnectOptions, Connection, PortmapperConfig, QuicTransportConfig, RecvStream,
+        SendStream, presets,
     },
 };
 use std::{
@@ -26,7 +26,9 @@ use tokio::{
     time::timeout,
 };
 
-const ALPN: &[u8] = b"olama/gguf/1";
+// Keep the v1 wire protocol interoperable with existing peers.
+const ALPN: &[u8] = b"burncloud/gguf/1";
+const LEGACY_ALPN: &[u8] = b"olama/gguf/1";
 const HANDSHAKE: Duration = Duration::from_secs(8);
 const TRANSFER: Duration = Duration::from_secs(3600);
 const IDLE: Duration = Duration::from_secs(30);
@@ -82,12 +84,12 @@ fn identity(root: &Path) -> Result<SecretKey> {
 }
 
 fn listen_ports(root: &Path) -> Result<(u16, u16)> {
-    match std::env::var("OLAMA_P2P_PORT") {
+    match crate::config::var("BURNCLOUD_P2P_PORT") {
         Ok(value) => {
-            let port = value.trim().parse().context("invalid OLAMA_P2P_PORT")?;
+            let port = value.trim().parse().context("invalid BURNCLOUD_P2P_PORT")?;
             return Ok((port, port));
         }
-        Err(std::env::VarError::NotUnicode(_)) => bail!("invalid OLAMA_P2P_PORT"),
+        Err(std::env::VarError::NotUnicode(_)) => bail!("invalid BURNCLOUD_P2P_PORT"),
         Err(std::env::VarError::NotPresent) => {}
     }
     let saved = match fs::read_to_string(root.join("identity.port")) {
@@ -157,7 +159,7 @@ impl Node {
             .build();
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(identity(root)?)
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(vec![ALPN.to_vec(), LEGACY_ALPN.to_vec()])
             .transport_config(config)
             .portmapper_config(PortmapperConfig::Disabled)
             .clear_ip_transports()
@@ -176,7 +178,7 @@ impl Node {
         let endpoint = builder
             .bind()
             .await
-            .context("cannot bind P2P UDP port; choose another OLAMA_P2P_PORT")?;
+            .context("cannot bind P2P UDP port; choose another BURNCLOUD_P2P_PORT")?;
         // The OS chooses independent ephemeral ports for IPv4 and IPv6.
         // Preserve both so previously issued tickets survive a restart.
         let sockets = endpoint.bound_sockets();
@@ -254,9 +256,17 @@ impl Node {
     }
 
     async fn dial(&self, addr: &EndpointAddr) -> Result<Connection> {
-        let connection = timeout(HANDSHAKE, self.0.endpoint.connect(addr.clone(), ALPN))
-            .await
-            .context("peer handshake timed out")??;
+        let options = ConnectOptions::new().with_additional_alpns(vec![LEGACY_ALPN.to_vec()]);
+        let connection = timeout(HANDSHAKE, async {
+            let connecting = self
+                .0
+                .endpoint
+                .connect_with_opts(addr.clone(), ALPN, options)
+                .await?;
+            Ok::<Connection, anyhow::Error>(connecting.await?)
+        })
+        .await
+        .context("peer handshake timed out")??;
         ensure!(connection.remote_id() == addr.id, "incorrect peer identity");
         Ok(connection)
     }

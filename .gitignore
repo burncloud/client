@@ -1,4 +1,5 @@
 /target
+/.burncloud
 /.olama
 *.gguf
 *.partial
@@ -9,3 +10,4 @@
 *.swarm.*
 *.transfer.lock
 identity.key
+/dist

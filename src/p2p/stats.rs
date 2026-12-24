@@ -12,19 +12,26 @@ use std::{
 /// its place without leaving a future reservation against another download.
 pub(super) struct Limits {
     pub rate: u64,
-    gate: tokio::sync::Mutex<()>,
+    gate: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 impl Limits {
     pub fn new(rate: u64) -> Self {
         Self {
             rate,
-            gate: tokio::sync::Mutex::new(()),
+            gate: tokio::sync::Mutex::new(None),
         }
     }
     pub async fn pace(&self, n: u64) {
         if self.rate > 0 {
-            let _guard = self.gate.lock().await;
-            tokio::time::sleep(Duration::from_secs_f64(n as f64 / self.rate as f64)).await;
+            let mut last = self.gate.lock().await;
+            let cost = Duration::from_secs_f64(n as f64 / self.rate as f64);
+            // The previous piece's transmission and disk time count towards
+            // the interval. Credit at most one piece after a long idle period.
+            let due = last.unwrap_or_else(tokio::time::Instant::now) + cost;
+            if due > tokio::time::Instant::now() {
+                tokio::time::sleep_until(due).await;
+            }
+            *last = Some(tokio::time::Instant::now());
         }
     }
 }

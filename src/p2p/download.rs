@@ -95,6 +95,16 @@ impl Partial {
         self.map.read_exact(&mut bits).await?;
         let mut needed = VecDeque::new();
         let mut buf = vec![0; PIECE as usize];
+        // A previous registry-only pull may have left a contiguous prefix.
+        // Borrow complete pieces only, and authenticate each against the
+        // pinned index. Leave the original intact until final verification.
+        let mut prefix = File::open(self.final_path.with_extension("partial"))
+            .await
+            .ok();
+        let prefix_len = match &prefix {
+            Some(f) => f.metadata().await?.len().min(c.size),
+            None => 0,
+        };
         for (i, &bit) in bits.iter().enumerate() {
             if bit == 1 {
                 let n = piece_len(c.size, i as u32)?;
@@ -109,6 +119,22 @@ impl Partial {
                 }
                 self.map.seek(SeekFrom::Start(i as u64)).await?;
                 self.map.write_all(&[0]).await?;
+            }
+            let offset = i as u64 * PIECE;
+            let n = piece_len(c.size, i as u32)?;
+            if offset + n as u64 <= prefix_len
+                && let Some(f) = &mut prefix
+            {
+                f.seek(SeekFrom::Start(offset)).await?;
+                f.read_exact(&mut buf[..n]).await?;
+                if valid(index, i as u32, &buf[..n]) {
+                    self.write(i as u32, &buf[..n]).await?;
+                    p.reused += n as u64;
+                    if i % 16 == 0 {
+                        tx.send(p.update("checking saved pieces")).await?;
+                    }
+                    continue;
+                }
             }
             needed.push_back(i as u32);
         }
@@ -135,8 +161,26 @@ impl Partial {
         fs::rename(&self.part, &self.final_path).await?;
         drop(self.map);
         let _ = fs::remove_file(&self.map_path).await;
+        let _ = fs::remove_file(self.final_path.with_extension("partial")).await;
         Ok(())
     }
+}
+
+async fn cached(path: &std::path::Path, c: &Content) -> Result<bool> {
+    let Ok(mut file) = File::open(path).await else {
+        return Ok(false);
+    };
+    if file.metadata().await?.len() != c.size
+        || format!("sha256:{:x}", hash_file(&mut file).await?.finalize()) != c.digest
+    {
+        return Ok(false);
+    }
+    // run() holds the per-digest transfer lock. A local import can finish
+    // while a previous network transfer is interrupted, leaving both formats.
+    for ext in ["partial", "swarm.part", "swarm.map", "swarm.hashes"] {
+        let _ = fs::remove_file(path.with_extension(ext)).await;
+    }
+    Ok(true)
 }
 
 fn valid(index: &[u8], i: u32, bytes: &[u8]) -> bool {
@@ -387,31 +431,49 @@ impl Network {
         let path = store.path(&c.digest)?;
         let _lock = store.transfer_lock(&c.digest)?;
         let mut p = s.stats.begin(&m.name, &c.digest, c.size);
-        tx.send(p.update("finding peers")).await?;
         let job = async {
+            // The registry has already authenticated the model digest. A
+            // verified cache hit does not need a UDP socket or a live peer.
+            // Direct fetch still requires a live, non-revoked capability.
+            if origin.is_some() && cached(&path, &c).await? {
+                p.reused = c.size;
+                tx.send(p.update("using verified local weight")).await?;
+                return Ok(());
+            }
+            tx.send(p.update("finding peers")).await?;
             let node = self.node().await?;
             let mut unique = HashSet::new();
             let contacts = list
                 .into_iter()
                 .filter(|t| unique.insert(t.addr.id))
                 .take(super::MAX_PEERS);
+            // Dial all candidates before the short hybrid deadline. Offline
+            // peers must not consume the eight large index-buffer slots.
+            let table_slots = tokio::sync::Semaphore::new(8);
             let mut connected = stream::iter(contacts)
                 .map(|ticket| {
                     let content = &c;
+                    let slots = &table_slots;
                     async move {
                         let peer = node.connect(ticket.addr.clone()).await?;
+                        let _permit = slots.acquire().await?;
                         let buf =
                             timeout(Duration::from_secs(15), peer.get(&ticket.cap, None)).await??;
                         content.check_index(&buf)?;
                         Ok::<_, anyhow::Error>((peer, ticket, buf))
                     }
                 })
-                .buffer_unordered(8);
+                .buffer_unordered(super::MAX_PEERS);
             let mut seeds = Vec::new();
             let mut index = None;
             // An unreachable contact must not block a healthy source. Allow
             // a short gathering window once one peer supplied a valid table.
-            let mut deadline = Instant::now() + Duration::from_secs(24);
+            let seconds = match (origin.is_some(), s.relay) {
+                (false, _) => 24,
+                (true, true) => 8,
+                (true, false) => 3,
+            };
+            let mut deadline = Instant::now() + Duration::from_secs(seconds);
             while let Ok(Some(result)) = timeout_at(deadline, connected.next()).await {
                 let Ok((peer, t, data)) = result else {
                     p.retries += 1;
@@ -448,11 +510,7 @@ impl Network {
             };
             if let Some(origin) = origin {
                 seeds.push(Source::Registry(origin));
-            }
-            if let Ok(mut old) = File::open(&path).await
-                && old.metadata().await?.len() == c.size
-                && format!("sha256:{:x}", hash_file(&mut old).await?.finalize()) == c.digest
-            {
+            } else if cached(&path, &c).await? {
                 p.reused = c.size;
                 tx.send(p.update("using verified local weight")).await?;
                 return Ok(());

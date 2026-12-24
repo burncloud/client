@@ -1,4 +1,4 @@
-OLAMA 0.2.0  |  THIRD-PARTY NOTICES
+BurnCloud Node 0.3.1  |  THIRD-PARTY NOTICES
 Linux x86_64 CPU build with local inference
 
 This inventory covers the locked Cargo dependency tree, including build tools
