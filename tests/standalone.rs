@@ -10,16 +10,16 @@ use std::{
 use tokio::{process::Command, time::timeout};
 
 fn isolated(root: &Path, addr: &str) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_olama"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_burncloud"));
     cmd.current_dir(root)
         .env_clear()
         .env("PATH", root)
         .env("HOME", root)
-        .env("OLAMA_MODELS", root.join("unused"))
-        .env("OLAMA_REGISTRY", "off")
-        .env("OLAMA_HOST", addr)
+        .env("BURNCLOUD_MODELS", root.join("unused"))
+        .env("BURNCLOUD_REGISTRY", "off")
+        .env("BURNCLOUD_HOST", addr)
         .env("OLLAMA_HOST", addr)
-        .env("OLAMA_NUM_THREAD", "1")
+        .env("BURNCLOUD_NUM_THREAD", "1")
         .env("TOKIO_WORKER_THREADS", "2")
         .kill_on_drop(true);
     cmd
@@ -35,7 +35,7 @@ async fn decoy() -> Result<(String, Requests)> {
         hits.lock()
             .unwrap()
             .push(format!("{} {}", req.method(), req.uri()));
-        Json(json!({"version":"0.3.0","runtime":"another-product"}))
+        Json(json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"another-product"}))
     });
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     Ok((address, log))
@@ -57,7 +57,7 @@ async fn wrong_runtime_receives_only_identity_probes() -> Result<()> {
         .await??;
         ensure!(
             !result.status.success()
-                && String::from_utf8_lossy(&result.stderr).contains("Olama Rust"),
+                && String::from_utf8_lossy(&result.stderr).contains("BurnCloud Node"),
             "wrong failure: {:?}",
             result
         );
@@ -68,13 +68,13 @@ async fn wrong_runtime_receives_only_identity_probes() -> Result<()> {
 
 #[cfg(feature = "inference")]
 #[tokio::test]
-#[ignore = "set OLAMA_TEST_CHAT and OLAMA_TEST_EMBED to trusted GGUF paths"]
+#[ignore = "set BURNCLOUD_TEST_CHAT and BURNCLOUD_TEST_EMBED to trusted GGUF paths"]
 async fn real_inference_needs_no_service_path_or_model_store() -> Result<()> {
     let (addr, log) = decoy().await?;
     let home = tempfile::tempdir()?;
     for (variable, extra) in [
-        ("OLAMA_TEST_CHAT", &["--num-predict", "12"][..]),
-        ("OLAMA_TEST_EMBED", &["--embed"][..]),
+        ("BURNCLOUD_TEST_CHAT", &["--num-predict", "12"][..]),
+        ("BURNCLOUD_TEST_EMBED", &["--embed"][..]),
     ] {
         let file = std::fs::canonicalize(std::env::var(variable)?)?;
         let mut cmd = isolated(home.path(), &addr);
@@ -93,7 +93,7 @@ async fn real_inference_needs_no_service_path_or_model_store() -> Result<()> {
             String::from_utf8_lossy(&result.stderr)
         );
         let metrics: serde_json::Value = serde_json::from_slice(&result.stdout)?;
-        if variable == "OLAMA_TEST_CHAT" {
+        if variable == "BURNCLOUD_TEST_CHAT" {
             ensure!(
                 metrics["response"]
                     .as_str()
@@ -111,7 +111,7 @@ async fn real_inference_needs_no_service_path_or_model_store() -> Result<()> {
     }
     let result = isolated(home.path(), &addr)
         .arg("infer")
-        .arg(std::env::var("OLAMA_TEST_CHAT")?)
+        .arg(std::env::var("BURNCLOUD_TEST_CHAT")?)
         .args(["hello", "--sha256", &"0".repeat(64)])
         .output()
         .await?;

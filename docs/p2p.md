@@ -1,29 +1,31 @@
-# Olama 0.3.0 多源下载
+# BurnCloud Node 0.3.1 多源下载
 
 传输层使用 Rust 的 iroh 1.6.0 和底层 noq 1.7.0，节点间使用 QUIC。凭证、分片表、任务调度、回退和缓存复用由本项目实现。仅从明确授权的来源下载。没有接入迅雷的节点网络，也没有公共种子搜索。
+
+新凭证以 `burncloud1_` 开头，接收端同时接受原有的 `olama1_` 凭证。双方优先协商 `burncloud/gguf/1`，兼容旧版 QUIC 协议。旧版接收端不能识别新凭证，建议先升级接收端，再升级分享端。
 
 ## 先选一种下载方式
 
 | 场景 | 操作 | 需要模型仓库 | 模型设置 |
 | --- | --- | --- | --- |
-| 已知文件 URL 和 SHA-256 | `olama pull 本地名称 --url "$GGUF_URL" --sha256 "$GGUF_SHA256"` | 否 | HTTPS 下载并校验，不覆盖已安装模型 |
-| 有可信分享凭证，仓库不可用 | `olama p2p fetch 本地名称 -` | 否 | 接收单个 GGUF 文件，使用其中的元数据 |
-| 需要原仓库的模板和参数 | `olama pull 模型名 --peer -` | 是 | 先读仓库清单，节点和仓库并行供给匹配的权重 |
-| 机房重复部署 | `olama p2p add -` 或只读清单，随后 `olama pull 模型名` | 是 | 按仓库的摘要和大小自动选源 |
-| 只走模型仓库 | `olama pull 模型名 --no-p2p` | 是 | 使用仓库清单和常规断点续传 |
+| 已知文件 URL 和 SHA-256 | `burncloud pull 本地名称 --url "$GGUF_URL" --sha256 "$GGUF_SHA256"` | 否 | HTTPS 下载并校验，不覆盖已安装模型 |
+| 有可信分享凭证，仓库不可用 | `burncloud p2p fetch 本地名称 -` | 否 | 接收单个 GGUF 文件，使用其中的元数据 |
+| 需要原仓库的模板和参数 | `burncloud pull 模型名 --peer -` | 是 | 先读仓库清单，节点和仓库并行供给匹配的权重 |
+| 机房重复部署 | `burncloud p2p add -` 或只读清单，随后 `burncloud pull 模型名` | 是 | 按仓库的摘要和大小自动选源 |
+| 只走模型仓库 | `burncloud pull 模型名 --no-p2p` | 是 | 使用仓库清单和常规断点续传 |
 
 命令中的模型名请换成实际名称。也可以在本机 [网页](http://127.0.0.1:11434/ui) 的「P2P 传输」里共享、接收、添加来源和查看节点贡献。接收者不会自动对外共享。请只分发有权共享的文件，并另外提供模型许可证及必要说明。
 
 ## 从两台机器接收同一份模型
 
-先在三台机器上各自启动 `olama serve`，再打开各自的第二个终端。若使用预编译包且未安装到 PATH，把命令中的 `olama` 换成 `./olama`。
+先在三台机器上各自启动 `burncloud serve`，再打开各自的第二个终端。若使用预编译包且未安装到 PATH，把命令中的 `burncloud` 换成 `./burncloud`。
 
 **第一台分享机**执行以下操作。第二台分享机执行相同的命令，把文件名改成 `b.ticket`。已安装该模型时可以跳过拉取。首次共享需要完整读取一次权重。
 
 ```sh
 umask 077
-olama pull smollm2:135m
-olama p2p share smollm2:135m > a.ticket
+burncloud pull smollm2:135m
+burncloud p2p share smollm2:135m > a.ticket
 ```
 
 将两份凭证通过可信私密通道传到接收机。两份凭证必须来自不同节点，指向相同的权重和分片表。一个节点也可工作。不要把凭证粘到命令参数、日志、公开聊天或 Git 仓库。
@@ -31,23 +33,23 @@ olama p2p share smollm2:135m > a.ticket
 **接收机**执行以下命令。从标准输入读取，一行一个凭证。
 
 ```sh
-cat a.ticket b.ticket | olama p2p fetch local-smollm -
-olama p2p status
-olama run local-smollm 'What is the capital of France?'
+cat a.ticket b.ticket | burncloud p2p fetch local-smollm -
+burncloud p2p status
+burncloud run local-smollm 'What is the capital of France?'
 ```
 
-直接接收默认拒绝覆盖已有名称。需要主动替换时使用 `olama p2p fetch local-smollm --replace -`。该操作会替换同名模型的本地设置。Ctrl+C 或网页取消后，再用相同权重的有效凭证执行下载即可续传。新下载的模型要等校验和 GGUF 检查通过后才会出现在列表里。
+直接接收默认拒绝覆盖已有名称。需要主动替换时使用 `burncloud p2p fetch local-smollm --replace -`。该操作会替换同名模型的本地设置。Ctrl+C 或网页取消后，再用相同权重的有效凭证执行下载即可续传。新下载的模型要等校验和 GGUF 检查通过后才会出现在列表里。
 
 如果希望使用仓库设置，可在一台还没有该权重的接收机上选用以下方式。已有本机缓存时会先校验并复用，传输量可能为零。
 
 ```sh
-cat a.ticket b.ticket | olama pull smollm2:135m --peer -
-cat a.ticket b.ticket | olama p2p add -
-olama pull smollm2:135m
-olama p2p status --json
+cat a.ticket b.ticket | burncloud pull smollm2:135m --peer -
+cat a.ticket b.ticket | burncloud p2p add -
+burncloud pull smollm2:135m
+burncloud p2p status --json
 ```
 
-`olama p2p remove 来源ID` 仅从接收机删除已保存的来源。分享机执行 `olama p2p unshare smollm2:135m` 撤销当前分享。重新共享会签发新凭证。在未撤销时再次执行分享命令可更新地址，原访问权限不变。删除模型或用另一份权重替换该名称也会撤销分享。已收到的字节无法收回，传输中的字节仍可能到达。
+`burncloud p2p remove 来源ID` 仅从接收机删除已保存的来源。分享机执行 `burncloud p2p unshare smollm2:135m` 撤销当前分享。重新共享会签发新凭证。在未撤销时再次执行分享命令可更新地址，原访问权限不变。删除模型或用另一份权重替换该名称也会撤销分享。已收到的字节无法收回，传输中的字节仍可能到达。
 
 ## 网络设置
 
@@ -55,12 +57,12 @@ olama p2p status --json
 
 | 变量 | 默认值 | 行为 |
 | --- | --- | --- |
-| OLAMA_P2P | direct | direct 只使用可达的直连地址。off 禁用收发。relay 允许使用 iroh 默认公共中继和直连协商 |
-| OLAMA_P2P_PORT | 自动 | IPv4 和 IPv6 的 UDP 端口分别持久化。也可设置固定端口，如 41134 |
-| OLAMA_P2P_PARALLELISM | 6 | 每个任务 1–16 个并发分片请求 |
-| OLAMA_P2P_UPLOAD_BPS | 0 | 每个服务的共享权重上传限速，单位为字节/秒 |
-| OLAMA_P2P_DOWNLOAD_BPS | 0 | 每个服务的分片下载限速，包括混合模式下的仓库分片 |
-| OLAMA_P2P_SOURCES | 未设置 | 每次拉取都重新读取的本机凭证文件，可用只读挂载统一分发 |
+| BURNCLOUD_P2P | direct | direct 只使用可达的直连地址。off 禁用收发。relay 允许使用 iroh 默认公共中继和直连协商 |
+| BURNCLOUD_P2P_PORT | 自动 | IPv4 和 IPv6 的 UDP 端口分别持久化。也可设置固定端口，如 41134 |
+| BURNCLOUD_P2P_PARALLELISM | 6 | 每个任务 1–16 个并发分片请求 |
+| BURNCLOUD_P2P_UPLOAD_BPS | 0 | 每个服务的共享权重上传限速，单位为字节/秒 |
+| BURNCLOUD_P2P_DOWNLOAD_BPS | 0 | 每个服务的分片下载限速，包括混合模式下的仓库分片 |
+| BURNCLOUD_P2P_SOURCES | 未设置 | 每次拉取都重新读取的本机凭证文件，可用只读挂载统一分发 |
 
 限速为 0 表示不限制，正值至少为 16384。按分片调节平均速率，短时间会有突发流量。通信开销、索引、常规仓库下载及其回退路径不受这两个限值约束。每台服务最多同时处理 4 个分片下载任务、32 个入站连接和 12 个上传请求。每次下载最多选择 32 个不同节点。每种本地列表最多 512 项。
 
@@ -69,16 +71,16 @@ olama p2p status --json
 ```sh
 umask 077
 cat a.ticket b.ticket > team.ticket
-OLAMA_P2P_SOURCES="$PWD/team.ticket" olama serve
+BURNCLOUD_P2P_SOURCES="$PWD/team.ticket" burncloud serve
 ```
 
-在受控内网里，优先使用直连。允许接收机访问分享机的 UDP 端口。网络地址或端口变化时重新导出凭证。跨 NAT 直连失败时，可在双方启用 `OLAMA_P2P=relay` 并重新导出凭证。此选项会连接外部中继基础设施，可能产生外部流量并暴露连接元数据。是否能打洞、是否能中继及中继速度取决于网络和服务可用性。没有验证公网穿透或公共中继的可用性。
+在受控内网里，优先使用直连。允许接收机访问分享机的 UDP 端口。网络地址或端口变化时重新导出凭证。跨 NAT 直连失败时，可在双方启用 `BURNCLOUD_P2P=relay` 并重新导出凭证。此选项会连接外部中继基础设施，可能产生外部流量并暴露连接元数据。是否能打洞、是否能中继及中继速度取决于网络和服务可用性。没有验证公网穿透或公共中继的可用性。
 
 ## HTTP 下载和网络切换
 
-HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 12 MiB 时先试读 4 MiB。服务端支持精确的 Range 后并发请求后续分片，默认 4 路，`OLAMA_REGISTRY_PARALLELISM` 允许 1–8 路。顺序提交确保中断时保留连续前缀。服务器返回完整文件时从头写入，拒绝错误的分片边界。复用断点后若整文件摘要不匹配，会从零重试一次。新下载仍不匹配时终止，不发布模型。
+HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 12 MiB 时先试读 4 MiB。服务端支持精确的 Range 后并发请求后续分片，默认 4 路，`BURNCLOUD_REGISTRY_PARALLELISM` 允许 1–8 路。顺序提交确保中断时保留连续前缀。服务器返回完整文件时从头写入，拒绝错误的分片边界。复用断点后若整文件摘要不匹配，会从零重试一次。新下载仍不匹配时终止，不发布模型。
 
-直接 URL 需要独立可信的摘要，支持 HEAD 和首字节探测，重定向最多 5 次。程序不会附带仓库的 Bearer 令牌，也不会将 URL 写入模型清单。CLI 要求 HTTPS，本机 API 另允许回环地址 HTTP。仓库禁用时仍可使用 URL、P2P 凭证或导入 GGUF。要在安装后自动预加载，将 `pull` 换成 `deploy`，或者用 `olama deploy 本地名称 --peers-only --peer -` 接收节点权重。
+直接 URL 需要独立可信的摘要，支持 HEAD 和首字节探测，重定向最多 5 次。程序不会附带仓库的 Bearer 令牌，也不会将 URL 写入模型清单。CLI 要求 HTTPS，本机 API 另允许回环地址 HTTP。仓库禁用时仍可使用 URL、P2P 凭证或导入 GGUF。要在安装后自动预加载，将 `pull` 换成 `deploy`，或者用 `burncloud deploy 本地名称 --peers-only --peer -` 接收节点权重。
 
 混合下载按仓库清单复核本机缓存。命中后无需建立节点连接。混合下载等待首个有效分片表的预算在直连模式为 3 秒，中继模式为 8 秒。纯节点下载保留 24 秒，必须能验证至少一个在线授权。若同摘要的 HTTP 下载留有连续前缀，会按可信分片表重新核对，只复用完整且正确的分片。反向回退到普通 HTTP 时，不直接信任稀疏的 P2P 文件。
 
@@ -91,7 +93,7 @@ HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 1
 5. 每片通过校验后才写入进度表。重启时重新校验已标记的分片。节点不可用且已有可信分片表时，混合下载可从支持 Range 的源站补齐缺片。分片路径失败后，普通 pull 还可走常规仓库下载，其断点文件独立。直接 fetch 只访问所提供的节点。
 6. 全文件 SHA-256 通过后才把临时文件移入权重库。混合下载最终以仓库清单为准。直接下载以凭证为准。随后解析 GGUF 元数据，成功后写入模型清单。
 
-`OLAMA_MODELS/p2p` 下的身份密钥和状态文件要保密，不要把整个模型目录克隆给其他节点。同一模型目录由一个服务进程独占。重启会恢复显式授权和保存的来源，`off` 只暂停分享，永久取消需执行撤销。未完成下载的 `.swarm.part`、`.swarm.map`、`.swarm.hashes` 保存在 blobs 目录，续传和最终核验会读取磁盘。为大模型预留足够空间，回退路径可能同时存在两份临时文件。
+`BURNCLOUD_MODELS/p2p` 下的身份密钥和状态文件要保密，不要把整个模型目录克隆给其他节点。同一模型目录由一个服务进程独占。重启会恢复显式授权和保存的来源，`off` 只暂停分享，永久取消需执行撤销。未完成下载的 `.swarm.part`、`.swarm.map`、`.swarm.hashes` 保存在 blobs 目录，续传和最终核验会读取磁盘。为大模型预留足够空间，回退路径可能同时存在两份临时文件。
 
 ## 本机 API 与观测
 

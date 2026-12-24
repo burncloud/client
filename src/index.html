@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<title>Olama</title>
+<title>BurnCloud Node</title>
 <style>
 :root {
   color-scheme:light;
-  --bg:#fff; --side:#f7f7f6; --hover:#ececea; --text:#1b1c1d;
+  --node:#dc5019; --bg:#fff; --side:#f7f7f6; --hover:#ececea; --text:#1b1c1d;
   --sub:#6f7174; --line:#e5e5e3; --focus:#a4a6a8; --online:#269264; --warn:#b83b31;
   --shadow:0 5px 18px #121a2408,0 1px 3px #121a2409;
 }
 :root.dark {
   color-scheme:dark;
-  --bg:#1a1b1c; --side:#141516; --hover:#2b2c2e; --text:#f2f2f1;
+  --node:#ff935e; --bg:#1a1b1c; --side:#141516; --hover:#2b2c2e; --text:#f2f2f1;
   --sub:#a5a6a8; --line:#37383a; --focus:#717477; --online:#61c98e; --warn:#ff897d;
   --shadow:0 4px 20px #0002;
 }
@@ -43,9 +43,9 @@ button:disabled{opacity:.38;cursor:default}
 .muted{color:var(--sub);font-size:13px}
 .warn{color:var(--warn)}
 .truncate{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
-#sidebar{display:flex;flex-direction:column;width:258px;flex-shrink:0;padding:14px 14px max(14px,env(safe-area-inset-bottom));background:var(--side);border-right:1px solid var(--line)}
-.brand{font-size:20px;font-weight:650;letter-spacing:-.65px;padding-left:10px}
-.brand svg{height:28px;width:26px}
+#sidebar{display:flex;flex-direction:column;width:270px;flex-shrink:0;padding:14px 14px max(14px,env(safe-area-inset-bottom));background:var(--side);border-right:1px solid var(--line)}
+.brand{font-size:17px;font-weight:650;letter-spacing:-.5px;padding-left:6px;white-space:nowrap}
+.brand svg{width:32px;height:25px;flex-shrink:0}
 #newChat{margin-top:20px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 13px;box-shadow:0 1px 2px #00000006}
 #newChat:hover{border-color:var(--focus)}
 kbd{font:12px system-ui;letter-spacing:.05em}
@@ -76,7 +76,7 @@ main{display:flex;flex-direction:column;min-width:0}
 .message{margin-bottom:28px;font-size:16px;line-height:1.8;overflow-wrap:anywhere}
 .user{margin-left:auto;max-width:86%;width:fit-content;white-space:pre-wrap;background:var(--hover);border-radius:19px;padding:9px 17px}
 .answer .head{font-size:14px;letter-spacing:-.3px;font-weight:650;margin:0 0 8px}
-.answer .head svg{width:22px;height:26px}
+.answer .head svg{width:24px;height:20px;flex-shrink:0}
 .answer p{white-space:pre-wrap}
 .answer .tools{margin-top:7px;gap:3px}
 .answer .square{width:30px;height:30px}
@@ -90,7 +90,7 @@ p code{background:var(--hover);padding:2px 5px;border-radius:4px;font-size:.91em
 #workspace.empty{overflow:auto}
 .empty #messages{display:none}
 #hero{text-align:center;padding-top:20px;margin:auto auto 26px}
-#hero>svg{width:80px;height:88px;display:block;margin:auto auto 15px}
+#hero>svg{width:86px;height:68px;display:block;margin:auto auto 19px}
 #hero p{margin-top:9px;font-size:14px}
 #workspace.empty #bottom{margin-bottom:auto;padding-bottom:clamp(30px,12vh,145px)}
 #bottom{padding:0 0 max(18px,env(safe-area-inset-bottom))}
@@ -188,7 +188,8 @@ dialog footer{margin-top:20px}
   #top{padding:10px 9px;gap:1px}
   #top .square{width:32px}
   #model{font-size:14px;padding-left:5px}
-  #hero>svg{width:68px;height:74px}
+  #hero>svg{width:72px;height:57px;margin-bottom:14px}
+  #welcome{font-size:clamp(21px,6vw,25px);text-wrap:balance}
   #quick{gap:6px}
   #quick button{padding:7px 10px}
   .width{width:calc(100% - 26px)}
@@ -210,26 +211,27 @@ dialog footer{margin-top:20px}
   #peerManager input,#peerManager textarea{font-size:16px}
   #history .square{visibility:visible}
 }
+@media(max-width:340px){.brand{font-size:16px;padding-left:2px;gap:6px}.brand svg{width:28px;height:22px}}
 @media(max-height:540px){#hero>svg,#hero p,#quick,#hint{display:none}#hero{padding-top:4px;margin-bottom:12px}#workspace.empty #bottom{padding-bottom:12px}}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <defs>
-  <symbol id="alpaca" viewBox="0 0 82 92">
-   <g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M17 84q-8-5-3-13c-7-3-7-13 0-16-7-6-3-13 1-14q-4-9 5-13C16 18 17 5 20 4c4-1 10 10 11 18q4-6 10-2 6-5 11 1C55 11 60 3 63 4c3 1 3 17-1 24q10 3 6 13c7 4 7 11 1 16 7 5 5 13-1 16q5 7-3 12"/>
-    <path d="M22 69c-9-6-6-15-2-19-2-9 4-15 11-14q4-6 10-3 6-4 11 2 11-1 11 14c6 10 1 22-11 24q-14 4-22 0"/>
-    <path d="M31 65q-3-9 5-11 5-2 11 0 8 4 4 11M36 63q3 3 5-1 2 4 6 1"/>
+  <symbol id="nodeMark" viewBox="0 0 64 50">
+   <path d="M17 42h-3a11 11 0 0 1-2-21.82 18 18 0 0 1 35.2-2.26A12.05 12.05 0 1 1 49 42h-2"
+    fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+   <g fill="var(--node)">
+    <path d="M18 42 32 27 46 42" fill="none" stroke="var(--node)" stroke-width="3.5" stroke-linejoin="round"/>
+    <circle cx="18" cy="42" r="4.4"/><circle cx="32" cy="27" r="4.4"/><circle cx="46" cy="42" r="4.4"/>
    </g>
-   <g fill="currentColor"><ellipse cx="29" cy="49" rx="2.5" ry="3.2"/><ellipse cx="54" cy="49" rx="2.5" ry="3.2"/><path d="M37 58q4-2 8 0l-4 5z"/></g>
   </symbol>
  </defs>
 </svg>
 <button id="shade" hidden></button>
 <aside id="sidebar">
  <div class="row between">
-  <div class="row brand"><svg aria-hidden="true"><use href="#alpaca"/></svg>Olama</div>
+  <div class="row brand"><svg aria-hidden="true"><use href="#nodeMark"/></svg>BurnCloud Node</div>
   <button class="square muted" id="hideSide" data-icon="panel" data-label="收起侧栏|Hide sidebar"></button>
  </div>
  <button class="between" id="newChat"><span class="row" data-icon="edit"><span data-t="新对话|New chat"></span></span><kbd class="muted">⇧ ⌘ O</kbd></button>
@@ -253,7 +255,7 @@ dialog footer{margin-top:20px}
  <div id="workspace" class="empty">
   <div class="grow" id="messages"><div id="thread" class="width" role="log"></div></div>
   <div id="hero" class="width">
-   <svg aria-hidden="true"><use href="#alpaca"/></svg>
+   <svg aria-hidden="true"><use href="#nodeMark"/></svg>
    <h1 id="welcome"></h1>
    <p id="intro" class="muted"></p>
   </div>
@@ -437,9 +439,9 @@ const paths = {
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
-  const shape = document.createElementNS(svg.namespaceURI, name === 'alpaca' ? 'use' : 'path');
+  const shape = document.createElementNS(svg.namespaceURI, name === 'nodeMark' ? 'use' : 'path');
   svg.setAttribute('aria-hidden','true');
-  if (name === 'alpaca') shape.setAttribute('href','#alpaca');
+  if (name === 'nodeMark') shape.setAttribute('href','#nodeMark');
   else {
     svg.setAttribute('viewBox','0 0 24 24');
     svg.classList.add('icon');
@@ -466,12 +468,18 @@ $('selector').append(icon('down'));
 const narrow = matchMedia('(max-width:740px)');
 const isMac = /mac|iphone|ipad/i.test(navigator.platform);
 document.querySelector('kbd').textContent = isMac ? '⇧ ⌘ O' : 'Ctrl ⇧ O';
+const storagePrefix = 'burncloud.node.';
 function read(key, initial) {
-  try { return JSON.parse(localStorage.getItem('olama.' + key)) ?? initial; }
+  // Only consult the old namespace for missing keys. A saved empty history
+  // or a false setting must override the previous version's value.
+  try {
+    const raw = localStorage.getItem(storagePrefix + key) ?? localStorage.getItem('olama.' + key);
+    return JSON.parse(raw) ?? initial;
+  }
   catch { return initial; }
 }
 function write(key, value) {
-  try { localStorage.setItem('olama.' + key, JSON.stringify(value)); }
+  try { localStorage.setItem(storagePrefix + key, JSON.stringify(value)); }
   catch { toast(t('浏览器无法保存记录，请检查存储空间或权限。|Storage unavailable. Check space and browser permissions.')); }
 }
 let english = read('english',false), dark = read('dark',matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1257,7 +1265,7 @@ function layout() {
   const ready = !!selected || !!working;
   $('workspace').classList.toggle('empty',empty);
   $('hero').hidden = !empty;
-  $('welcome').textContent = t(ready ? '今天想聊什么？|What’s on your mind?' : '用 Olama 开始对话|Get started with Olama');
+  $('welcome').textContent = t(ready ? '今天想聊什么？|What’s on your mind?' : '用 BurnCloud Node 开始对话|Get started with BurnCloud Node');
   $('intro').hidden = ready;
   $('intro').textContent = t(registry
     ? '导入本地文件，或从仓库和 P2P 节点获取模型。|Import a file or get a model from a registry or P2P peers.'
@@ -1402,7 +1410,7 @@ function markdown(node, text) {
 function answerHead(name) {
   const answer = el('section','message answer');
   const head = el('div','row head');
-  head.append(icon('alpaca'),el('span','truncate',name));
+  head.append(icon('nodeMark'),el('span','truncate',name));
   answer.append(head);
   $('thread').append(answer);
   return answer;

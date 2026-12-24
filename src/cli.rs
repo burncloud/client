@@ -15,10 +15,10 @@ use tokio_util::io::ReaderStream;
 
 #[derive(Parser)]
 #[command(
-    name = "olama",
+    name = "burncloud",
     version,
-    about = "Run and manage GGUF language models",
-    after_help = "Examples:\n  olama serve\n  olama deploy local --file ./model.gguf --keep-alive 30m\n  olama run local 'Hello!'\n  olama create assistant -f ./Modelfile\n  olama show assistant --modelfile\n  olama p2p status"
+    about = "BurnCloud Node — run and manage GGUF language models",
+    after_help = "Examples:\n  burncloud serve\n  burncloud deploy local --file ./model.gguf --keep-alive 30m\n  burncloud run local 'Hello!'\n  burncloud create assistant -f ./Modelfile\n  burncloud show assistant --modelfile\n  burncloud p2p status"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -209,7 +209,7 @@ pub async fn run() -> Result<()> {
             .is_some_and(reqwest::Error::is_connect)
         {
             err.context(format!(
-                "cannot connect to {}. Start the service with `olama serve`",
+                "cannot connect to {}. Start the service with `burncloud serve`",
                 crate::base_url()
             ))
         } else {
@@ -231,8 +231,8 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
             && identity
                 .json::<Value>()
                 .await
-                .is_ok_and(|r| r["runtime"] == "olama-rust"),
-        "this endpoint is not an Olama Rust 0.3+ server. Start olama serve on an unused OLAMA_HOST"
+                .is_ok_and(|r| r["runtime"] == "burncloud-node"),
+        "expected a BurnCloud Node server. Start burncloud serve on an unused BURNCLOUD_HOST"
     );
     match command {
         #[cfg(feature = "inference")]
@@ -323,10 +323,10 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
             show(&info, field.unwrap_or(""))?;
         }
         Command::Version => {
-            println!("olama client {}", env!("CARGO_PKG_VERSION"));
+            println!("BurnCloud Node client {}", env!("CARGO_PKG_VERSION"));
             let server = send_json(client.get(url("version"))).await?;
             println!(
-                "olama server {}",
+                "BurnCloud Node server {}",
                 server["version"]
                     .as_str()
                     .context("missing server version")?
@@ -1163,28 +1163,28 @@ mod tests {
     fn cli_contract() {
         Cli::command().debug_assert();
         for line in [
-            "olama deploy demo --file local.gguf --offline",
-            "olama run local --file local.gguf hello",
-            "olama embed vector -f embed.gguf hello",
-            "olama deploy demo --keep-alive -1 --json",
-            "olama deploy local --offline --verify-only",
-            "olama deploy local --peers-only --peer -",
-            "olama deploy demo --no-p2p --keepalive 90",
-            "olama run demo --keepalive -1 --verbose hi there",
-            "olama show bot --modelfile",
-            "olama ls",
-            "olama rm bot other",
-            "olama create bot -f model.txt",
-            "olama run demo --num-predict 8 --raw hello",
-            "olama run bot hi --format json",
-            "olama pull demo --peer first --peer second",
-            "olama pull demo --no-p2p",
-            "olama p2p status --json",
-            "olama p2p share demo",
-            "olama p2p unshare demo",
-            "olama p2p add first second",
-            "olama p2p remove source",
-            "olama p2p fetch local-model -",
+            "burncloud deploy demo --file local.gguf --offline",
+            "burncloud run local --file local.gguf hello",
+            "burncloud embed vector -f embed.gguf hello",
+            "burncloud deploy demo --keep-alive -1 --json",
+            "burncloud deploy local --offline --verify-only",
+            "burncloud deploy local --peers-only --peer -",
+            "burncloud deploy demo --no-p2p --keepalive 90",
+            "burncloud run demo --keepalive -1 --verbose hi there",
+            "burncloud show bot --modelfile",
+            "burncloud ls",
+            "burncloud rm bot other",
+            "burncloud create bot -f model.txt",
+            "burncloud run demo --num-predict 8 --raw hello",
+            "burncloud run bot hi --format json",
+            "burncloud pull demo --peer first --peer second",
+            "burncloud pull demo --no-p2p",
+            "burncloud p2p status --json",
+            "burncloud p2p share demo",
+            "burncloud p2p unshare demo",
+            "burncloud p2p add first second",
+            "burncloud p2p remove source",
+            "burncloud p2p fetch local-model -",
         ] {
             Cli::try_parse_from(line.split_whitespace()).unwrap();
         }
@@ -1199,26 +1199,38 @@ mod tests {
             "--keep-alive -2",
             "--keep-alive typo",
         ] {
-            let args = ["olama", "deploy", "demo"]
+            let args = ["burncloud", "deploy", "demo"]
                 .into_iter()
                 .chain(flags.split_whitespace());
             assert!(Cli::try_parse_from(args).is_err(), "{flags}");
         }
-        assert!(Cli::try_parse_from(["olama", "show", "demo", "--system", "--template"]).is_err());
-        assert!(Cli::try_parse_from(["olama", "pull", "demo", "--no-p2p", "--peer", "-"]).is_err());
-        assert!(Cli::try_parse_from(["olama", "p2p", "fetch", "demo"]).is_err());
+        assert!(
+            Cli::try_parse_from(["burncloud", "show", "demo", "--system", "--template"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["burncloud", "pull", "demo", "--no-p2p", "--peer", "-"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["burncloud", "p2p", "fetch", "demo"]).is_err());
     }
 
     #[test]
     fn direct_download_requires_an_exclusive_source_and_a_digest() {
         let source = "https://weights.test/demo.gguf";
         let hash = "A".repeat(64);
-        let input = ["olama", "pull", "demo", "--url", source, "--sha256", &hash];
+        let input = [
+            "burncloud",
+            "pull",
+            "demo",
+            "--url",
+            source,
+            "--sha256",
+            &hash,
+        ];
         assert!(Cli::try_parse_from(input).is_ok());
         assert!(Cli::try_parse_from(&input[..5]).is_err());
         assert!(Cli::try_parse_from(input.into_iter().chain(["--peer", "-"])).is_err());
         assert!(Cli::try_parse_from(input.into_iter().chain(["--no-p2p"])).is_err());
-        assert!(Cli::try_parse_from(["olama", "pull", "demo", "--sha256", &hash]).is_err());
+        assert!(Cli::try_parse_from(["burncloud", "pull", "demo", "--sha256", &hash]).is_err());
         let body = direct_request("demo", source, &hash).unwrap();
         assert_eq!(
             body["digest"],

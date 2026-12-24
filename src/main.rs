@@ -4,6 +4,7 @@ mod api;
 mod cli;
 #[cfg(feature = "inference")]
 mod compat;
+mod config;
 #[cfg(feature = "inference")]
 mod direct;
 #[cfg(feature = "inference")]
@@ -22,10 +23,10 @@ mod transport;
 mod verification;
 
 use anyhow::{Context, Result, ensure};
-use std::{env, path::PathBuf};
 
 fn base_url() -> String {
-    let mut host = env::var("OLAMA_HOST").unwrap_or_else(|_| "127.0.0.1:11434".into());
+    let mut host =
+        crate::config::var("BURNCLOUD_HOST").unwrap_or_else(|_| "127.0.0.1:11434".into());
     if !host.contains("://") {
         host = format!("http://{host}");
     }
@@ -39,7 +40,7 @@ fn base_url() -> String {
 }
 
 async fn serve() -> Result<()> {
-    let url = reqwest::Url::parse(&base_url()).context("invalid OLAMA_HOST")?;
+    let url = reqwest::Url::parse(&base_url()).context("invalid BURNCLOUD_HOST")?;
     ensure!(
         url.scheme() == "http"
             && url.path() == "/"
@@ -47,7 +48,7 @@ async fn serve() -> Result<()> {
             && url.password().is_none(),
         "serve expects a local HTTP address"
     );
-    let host = url.host_str().context("OLAMA_HOST requires a host")?;
+    let host = url.host_str().context("BURNCLOUD_HOST requires a host")?;
     let port = url.port_or_known_default().context("invalid port")?;
     let address = match host {
         "localhost" => std::net::Ipv4Addr::LOCALHOST.into(),
@@ -58,20 +59,14 @@ async fn serve() -> Result<()> {
     };
     ensure!(
         address.is_loopback(),
-        "olama serves local clients only. Use a loopback IP."
+        "BurnCloud Node serves local clients only. Use a loopback IP."
     );
     let listener = tokio::net::TcpListener::bind((address, port))
         .await
         .with_context(|| {
-            format!("cannot bind {address} port {port}. Set OLAMA_HOST to an unused address")
+            format!("cannot bind {address} port {port}. Set BURNCLOUD_HOST to an unused address")
         })?;
-    let root = if let Some(dir) = env::var_os("OLAMA_MODELS") {
-        PathBuf::from(dir)
-    } else {
-        std::env::home_dir()
-            .context("set OLAMA_MODELS to a writable directory")?
-            .join(".olama/models")
-    };
+    let root = config::models()?;
     // Each daemon owns its grants in memory. Two processes on the same
     // store could otherwise race revocations or overwrite saved contacts.
     std::fs::create_dir_all(&root)?;
@@ -83,7 +78,7 @@ async fn serve() -> Result<()> {
         .open(root.join(".daemon.lock"))?;
     owner
         .try_lock()
-        .context("OLAMA_MODELS is already in use by another daemon")?;
+        .context("BURNCLOUD_MODELS is already in use by another daemon")?;
     let store = store::Store::new(root)?;
     store.network.restore().await?;
     let app = api::router(
@@ -92,7 +87,7 @@ async fn serve() -> Result<()> {
         engine::Engine::new()?,
     );
     eprintln!(
-        "Olama {} · http://{}/ui",
+        "BurnCloud Node {} · http://{}/ui",
         env!("CARGO_PKG_VERSION"),
         listener.local_addr()?
     );

@@ -28,7 +28,7 @@ pub struct App {
 
 pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Router {
     let mut app = Router::new()
-        .route("/", get(|| async { "Olama is running" }))
+        .route("/", get(|| async { "BurnCloud Node is running" }))
         .route("/ui", get(ui))
         .route("/ui/", get(ui))
         .route(
@@ -39,7 +39,7 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
             "/api/runtime",
             get(|| async {
                 Json(
-                    json!({"runtime":"olama-rust","version":env!("CARGO_PKG_VERSION"),
+                    json!({"runtime":"burncloud-node","product":"BurnCloud Node","version":env!("CARGO_PKG_VERSION"),
                 "inference":cfg!(feature="inference")}),
                 )
             }),

@@ -21,10 +21,14 @@ use tokio::{
 };
 
 fn command() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_olama"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_burncloud"));
     for key in std::env::vars_os().map(|(k, _)| k) {
         let name = key.to_string_lossy().to_ascii_lowercase();
-        if name.starts_with("olama_") || name.starts_with("ollama_") || name.ends_with("_proxy") {
+        if name.starts_with("burncloud_")
+            || name.starts_with("olama_")
+            || name.starts_with("ollama_")
+            || name.ends_with("_proxy")
+        {
             cmd.env_remove(key);
         }
     }
@@ -34,7 +38,7 @@ fn command() -> Command {
 
 async fn cli(host: &str, args: &[&str], input: &str) -> Result<Output> {
     let mut child = command()
-        .env("OLAMA_HOST", host)
+        .env("BURNCLOUD_HOST", host)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -69,10 +73,10 @@ impl Daemon {
         let root = tempfile::tempdir()?;
         let mut child = command()
             .arg("serve")
-            .env("OLAMA_MODELS", root.path())
-            .env("OLAMA_HOST", "127.0.0.1:0")
-            .env("OLAMA_REGISTRY", registry)
-            .env("OLAMA_NUM_THREAD", "1")
+            .env("BURNCLOUD_MODELS", root.path())
+            .env("BURNCLOUD_HOST", "127.0.0.1:0")
+            .env("BURNCLOUD_REGISTRY", registry)
+            .env("BURNCLOUD_NUM_THREAD", "1")
             .stdin(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;
@@ -125,7 +129,7 @@ fn mock_daemon() -> Router {
         "/api/runtime",
         get(|| async {
             Json(json!({
-                "runtime": "olama-rust",
+                "runtime": "burncloud-node",
                 "version": env!("CARGO_PKG_VERSION"),
                 "inference": true
             }))
@@ -305,10 +309,10 @@ async fn unrecognized_verify_api_never_triggers_download() -> Result<()> {
 
 #[tokio::test]
 #[cfg(feature = "inference")]
-#[ignore = "set OLAMA_TEST_EMBED to a real all-minilm GGUF"]
+#[ignore = "set BURNCLOUD_TEST_EMBED to a real all-minilm GGUF"]
 async fn deploy_and_preload_real_embedding_model() -> Result<()> {
     let node = Daemon::start("http://127.0.0.1:0").await?;
-    let gguf = std::path::PathBuf::from(std::env::var("OLAMA_TEST_EMBED")?).canonicalize()?;
+    let gguf = std::path::PathBuf::from(std::env::var("BURNCLOUD_TEST_EMBED")?).canonicalize()?;
     let path = gguf.to_str().context("non-UTF-8 GGUF path")?;
     let state = node
         .json(&[
@@ -440,10 +444,10 @@ async fn local_file_preserves_settings_rejects_collisions_and_never_pulls() -> R
 
 #[tokio::test]
 #[cfg(feature = "inference")]
-#[ignore = "set OLAMA_TEST_CHAT to a real SmolLM2 GGUF"]
+#[ignore = "set BURNCLOUD_TEST_CHAT to a real SmolLM2 GGUF"]
 async fn run_imports_a_file_without_a_registry_and_generates_text() -> Result<()> {
     let node = Daemon::start("http://127.0.0.1:0").await?;
-    let gguf = std::path::PathBuf::from(std::env::var("OLAMA_TEST_CHAT")?).canonicalize()?;
+    let gguf = std::path::PathBuf::from(std::env::var("BURNCLOUD_TEST_CHAT")?).canonicalize()?;
     let path = gguf.to_str().context("non-UTF-8 GGUF path")?;
     let reply = node
         .run(&[
@@ -605,11 +609,11 @@ async fn url_deployment_checks_pin_on_reuse_and_before_loading() -> Result<()> {
 
 #[cfg(feature = "inference")]
 #[tokio::test]
-#[ignore = "set OLAMA_TEST_EMBED to a real all-minilm GGUF"]
+#[ignore = "set BURNCLOUD_TEST_EMBED to a real all-minilm GGUF"]
 async fn peer_deployment_runs_a_real_model_with_both_registries_disabled() -> Result<()> {
     let seed = Daemon::start("off").await?;
     let receiver = Daemon::start("off").await?;
-    let path = std::env::var("OLAMA_TEST_EMBED")?;
+    let path = std::env::var("BURNCLOUD_TEST_EMBED")?;
     let local = seed
         .json(&[
             "deploy",

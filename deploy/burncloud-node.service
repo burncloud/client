@@ -1,12 +1,12 @@
 [Unit]
-Description=Olama local model service
+Description=BurnCloud Node local model service
 StartLimitIntervalSec=60
 StartLimitBurst=3
 
 [Service]
 Type=exec
-ExecStart=%h/.local/lib/olama/olama serve
-EnvironmentFile=%h/.config/olama/service.env
+ExecStart=%h/.local/lib/burncloud-node/burncloud serve
+EnvironmentFile=%h/.config/burncloud-node/service.env
 UMask=0077
 NoNewPrivileges=true
 KillSignal=SIGINT

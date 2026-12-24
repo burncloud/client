@@ -15,7 +15,7 @@ use std::{
 
 #[derive(Args)]
 #[command(
-    after_help = "Existing models are verified and reused without downloading or changing settings.\nUse --peer - for private tickets on stdin, one per line. Use --peers-only to skip the registry.\nExamples:\n  olama deploy demo --file ./model.gguf --keep-alive 30m\n  olama deploy demo --peers-only --peer - < model.ticket\n  olama deploy demo --offline --verify-only --json"
+    after_help = "Existing models are verified and reused without downloading or changing settings.\nUse --peer - for private tickets on stdin, one per line. Use --peers-only to skip the registry.\nExamples:\n  burncloud deploy demo --file ./model.gguf --keep-alive 30m\n  burncloud deploy demo --peers-only --peer - < model.ticket\n  burncloud deploy demo --offline --verify-only --json"
 )]
 pub(super) struct Deploy {
     /// Name to use for the model
@@ -204,7 +204,7 @@ async fn preload(client: &Client, name: &str, digest: &str, keep_alive: Value) -
             entry["name"] == name && entry["digest"] == digest.trim_start_matches("sha256:")
         })
         .context(
-            "verified model is no longer loaded. Check olama ps, keep-alive and model slots",
+            "verified model is no longer loaded. Check burncloud ps, keep-alive and model slots",
         )?;
     Ok(active["expires_at"]
         .as_str()

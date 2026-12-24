@@ -28,7 +28,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-const EXE: &str = env!("CARGO_BIN_EXE_olama");
+const EXE: &str = env!("CARGO_BIN_EXE_burncloud");
 const MIB: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const SECRET: &str = "private chat canary: must not leave the seed";
@@ -92,7 +92,11 @@ impl Daemon {
         // influence the tests. Never point the CLI at a pre-existing daemon.
         for key in std::env::vars_os().map(|(name, _)| name) {
             let s = key.to_string_lossy().to_ascii_lowercase();
-            if s.starts_with("olama_") || s.starts_with("ollama_") || s.ends_with("_proxy") {
+            if s.starts_with("burncloud_")
+                || s.starts_with("olama_")
+                || s.starts_with("ollama_")
+                || s.ends_with("_proxy")
+            {
                 cmd.env_remove(key);
             }
         }
@@ -112,19 +116,22 @@ impl Daemon {
     ) -> Result<Self> {
         let mut cmd = Self::command();
         cmd.arg("serve")
-            .env("OLAMA_HOST", "127.0.0.1:0")
-            .env("OLAMA_MODELS", root)
-            .env("OLAMA_P2P_PARALLELISM", "2")
-            .env("OLAMA_REGISTRY", registry.unwrap_or("http://127.0.0.1:0"))
-            .env("OLAMA_REGISTRY_TOKEN", AUTH);
+            .env("BURNCLOUD_HOST", "127.0.0.1:0")
+            .env("BURNCLOUD_MODELS", root)
+            .env("BURNCLOUD_P2P_PARALLELISM", "2")
+            .env(
+                "BURNCLOUD_REGISTRY",
+                registry.unwrap_or("http://127.0.0.1:0"),
+            )
+            .env("BURNCLOUD_REGISTRY_TOKEN", AUTH);
         if root.join("sources.txt").is_file() {
-            cmd.env("OLAMA_P2P_SOURCES", root.join("sources.txt"));
+            cmd.env("BURNCLOUD_P2P_SOURCES", root.join("sources.txt"));
         }
         if let Some(rate) = upload {
-            cmd.env("OLAMA_P2P_UPLOAD_BPS", rate.to_string());
+            cmd.env("BURNCLOUD_P2P_UPLOAD_BPS", rate.to_string());
         }
         if let Some(rate) = download {
-            cmd.env("OLAMA_P2P_DOWNLOAD_BPS", rate.to_string());
+            cmd.env("BURNCLOUD_P2P_DOWNLOAD_BPS", rate.to_string());
         }
         let mut process = cmd.stdin(Stdio::null()).stderr(Stdio::piped()).spawn()?;
         let mut stderr =
@@ -155,7 +162,7 @@ impl Daemon {
     async fn cli(&self, args: &[&str], input: &str) -> Result<String> {
         let mut cmd = Self::command()
             .args(args)
-            .env("OLAMA_HOST", &self.url)
+            .env("BURNCLOUD_HOST", &self.url)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -281,6 +288,10 @@ async fn two_senders_cli_and_revocation_survive_restart() -> Result<()> {
     second.install(&data, &hash).await?;
     let a = first.cli(&["p2p", "share", "demo"], "").await?;
     let b = second.share().await?;
+    assert!(a.starts_with("burncloud1_") && b.starts_with("burncloud1_"));
+    // Ticket data is unchanged. Check import of an existing 0.3.0
+    // capability and mixed-version downloads after a restart.
+    let b = b.replacen("burncloud1_", "olama1_", 1);
     ensure!(
         !a.is_empty() && a.lines().count() == 1 && a != b,
         "expected two distinct tickets"
@@ -746,13 +757,13 @@ async fn mismatched_pins_do_not_publish_even_with_one_healthy_sender() -> Result
     let seed = Daemon::start(&tmp.path().join("seed"), None, None).await?;
     seed.install(&data, &hash).await?;
     let link = seed.share().await?;
-    let raw = URL_SAFE_NO_PAD.decode(link.strip_prefix("olama1_").context("ticket")?)?;
+    let raw = URL_SAFE_NO_PAD.decode(link.strip_prefix("burncloud1_").context("ticket")?)?;
     let ticket: Value = serde_json::from_slice(&raw)?;
     for key in ["index", "digest"] {
         let mut tampered = ticket.clone();
         tampered["content"][key] = json!(format!("sha256:{}", "f".repeat(64)));
         let forged = format!(
-            "olama1_{}",
+            "burncloud1_{}",
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(&tampered)?)
         );
         let client = Daemon::start(&tmp.path().join(key), None, None).await?;

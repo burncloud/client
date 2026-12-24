@@ -130,7 +130,7 @@ impl Cache {
 }
 
 fn limit(key: &str, default: usize, max: usize) -> Result<usize> {
-    let Ok(s) = std::env::var(key) else {
+    let Ok(s) = crate::config::var(key) else {
         return Ok(default);
     };
     let n = s.parse().with_context(|| format!("invalid {key}"))?;
@@ -146,15 +146,15 @@ pub struct Engine {
 impl Engine {
     pub fn new() -> Result<Self> {
         let mut backend = LlamaBackend::init()?;
-        if std::env::var_os("OLAMA_DEBUG").is_none() {
+        if crate::config::var_os("BURNCLOUD_DEBUG").is_none() {
             backend.void_logs();
         }
-        let slots = limit("OLAMA_MAX_LOADED_MODELS", 1, 32)?;
-        let (queue, requests) = mpsc::sync_channel::<Job>(limit("OLAMA_MAX_QUEUE", 16, 256)?);
+        let slots = limit("BURNCLOUD_MAX_LOADED_MODELS", 1, 32)?;
+        let (queue, requests) = mpsc::sync_channel::<Job>(limit("BURNCLOUD_MAX_QUEUE", 16, 256)?);
         let snapshot = Snapshot::default();
         let info = snapshot.clone();
         std::thread::Builder::new()
-            .name("olama-inference".into())
+            .name("burncloud-node-inference".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let mut cache = Cache {
@@ -194,11 +194,11 @@ impl Engine {
     pub fn submit(&self, model: Model, path: PathBuf, body: Value, embed: bool) -> Result<Output> {
         let mut options = Options::parse(&model.parameters, &body["options"])?;
         if model.parameters["num_thread"].is_null() && body["options"]["num_thread"].is_null() {
-            if let Ok(val) = std::env::var("OLAMA_NUM_THREAD") {
-                options.num_thread = val.parse().context("invalid OLAMA_NUM_THREAD")?;
+            if let Ok(val) = crate::config::var("BURNCLOUD_NUM_THREAD") {
+                options.num_thread = val.parse().context("invalid BURNCLOUD_NUM_THREAD")?;
                 ensure!(
                     (1..=256).contains(&options.num_thread),
-                    "invalid OLAMA_NUM_THREAD"
+                    "invalid BURNCLOUD_NUM_THREAD"
                 );
             } else if model.size < 512 * 1024 * 1024 {
                 options.num_thread = 1;

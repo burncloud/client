@@ -41,7 +41,7 @@ fn accepts_only_safe_gguf_locations() {
 async fn registry_off_disables_name_pulls_and_pushes_and_default_has_no_token() -> Result<()> {
     let root = tempdir()?;
     let mut store = Store::new(root.path().into())?;
-    store.registry = Registry::configured(Some("off"))?;
+    store.registry = Registry::configured(Some("off"), None)?;
     assert!(store.registry.is_none());
     let (tx, _rx) = mpsc::channel(32);
     for failure in [
@@ -52,7 +52,7 @@ async fn registry_off_disables_name_pulls_and_pushes_and_default_has_no_token() 
             failure
                 .unwrap_err()
                 .to_string()
-                .contains("OLAMA_REGISTRY=off")
+                .contains("BURNCLOUD_REGISTRY=off")
         );
     }
     for base in [None, Some("https://registry.ollama.ai")] {

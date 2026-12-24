@@ -1,20 +1,28 @@
-# Olama 0.3.0
+# BurnCloud Node 0.3.1
 
-Olama 是独立的 Rust 本地模型运行时。它实现 Ollama 常用命令和部分 HTTP 接口，可以直接从单文件 GGUF 生成文本和向量。无需安装、启动或调用 Ollama。
+BurnCloud Node 是独立的 Rust 本地模型运行时。它实现 Ollama 常用命令和部分 HTTP 接口，可以直接从单文件 GGUF 生成文本和向量。无需安装、启动或调用 Ollama。
 
 Rust 负责下载、模型库、校验、模板、推理队列、模型驻留与卸载、命令行和 HTTP 服务。计算层通过 `llama-cpp-2` 在进程内调用 C/C++ 的 llama.cpp。网页使用内嵌的 HTML、CSS 和 JavaScript。程序运行无需 Node.js 或 Python。软件包不含权重。
 
+### 从 0.3.0 升级
+
+- 可执行文件改名为 `burncloud`，Cargo 包名为 `burncloud-node`。请同时更新本地服务、脚本和客户端。只运行独立推理时无需安装后台服务。
+- 新配置以 `BURNCLOUD_` 开头。未设置时仍可使用旧版 `OLAMA_` 变量。私有仓库地址与令牌需使用同一前缀。程序不会读取其他产品的 `OLLAMA_` 配置。
+- 新安装将数据存入 `~/.burncloud/models`。新目录不存在且已有 `~/.olama/models` 时，程序直接复用旧目录，包括权重、下载断点和节点身份。若两个目录都存在，以新目录为准。可用 `BURNCLOUD_MODELS` 指定其他目录，程序不会自动合并目录。
+- 网页沿用同一浏览器、主机名和端口下的旧设置与聊天记录。新节点能读取原有 P2P 凭证。向旧节点分发新凭证前，请升级接收端。
+- 已安装 Linux 用户服务时，请先阅读[服务迁移步骤](docs/deployment.md)。
+
 ## 1. 开始使用
 
-下列命令在解压后的 Linux x86_64 程序目录执行。从源码构建时可在 `target/release` 目录执行。预编译程序依赖构建主机选择的 CPU 指令集和动态库，使用前请核对 `ldd ./olama` 及目标 CPU。环境不匹配时请在目标平台构建。
+下列命令在解压后的 Linux x86_64 程序目录执行。从源码构建时可在 `target/release` 目录执行。预编译程序依赖构建主机选择的 CPU 指令集和动态库，使用前请核对 `ldd ./burncloud` 及目标 CPU。环境不匹配时请在目标平台构建。
 
 ### 直接推理
 
 用可信的 GGUF 路径替换示例文件名。此模式不启动服务，不访问仓库和 P2P，也不把文件复制到模型库。可加 `--sha256` 指定从可信渠道取得的摘要。
 
 ```sh
-./olama infer ./chat.gguf "What is the capital of France?" --num-predict 32
-./olama infer ./embedding.gguf "hello world" --embed --json
+./burncloud infer ./chat.gguf "What is the capital of France?" --num-predict 32
+./burncloud infer ./embedding.gguf "hello world" --embed --json
 ```
 
 ### 离线部署和复用
@@ -22,33 +30,33 @@ Rust 负责下载、模型库、校验、模板、推理队列、模型驻留与
 在第一个终端运行自己的 Rust 服务。以下设置禁用模型仓库与 P2P。
 
 ```sh
-OLAMA_REGISTRY=off OLAMA_P2P=off ./olama serve
+BURNCLOUD_REGISTRY=off BURNCLOUD_P2P=off ./burncloud serve
 ```
 
 在第二个终端执行以下命令。也可以在 [网页](http://127.0.0.1:11434/ui) 选择「导入本地 GGUF」，勾选「导入后预加载」。
 
 ```sh
-./olama deploy demo --file ./chat.gguf --offline --keep-alive 30m --json
-./olama run demo "What is the capital of France?"
-./olama ps
-./olama stop demo
-./olama deploy demo --offline --verify-only --json
+./burncloud deploy demo --file ./chat.gguf --offline --keep-alive 30m --json
+./burncloud run demo "What is the capital of France?"
+./burncloud ps
+./burncloud stop demo
+./burncloud deploy demo --offline --verify-only --json
 ```
 
-`deploy` 首先校验已安装的权重。指定本地文件时，只有同名同摘要才会复用，保留原模型的模板和参数。预加载后核对驻留名称及摘要，成功返回 `ready`。仅校验返回 `verified`。文件损坏会报错，需检查并修复权重。只有确实没有模型清单，且允许下载时才拉取。也可用 `./olama run demo --file ./chat.gguf "Hello"` 或 `./olama embed vector --file ./embedding.gguf "hello"` 一次完成导入和推理。
+`deploy` 首先校验已安装的权重。指定本地文件时，只有同名同摘要才会复用，保留原模型的模板和参数。预加载后核对驻留名称及摘要，成功返回 `ready`。仅校验返回 `verified`。文件损坏会报错，需检查并修复权重。只有确实没有模型清单，且允许下载时才拉取。也可用 `./burncloud run demo --file ./chat.gguf "Hello"` 或 `./burncloud embed vector --file ./embedding.gguf "hello"` 一次完成导入和推理。
 
-若 11434 已占用，在两个终端都先设置 `export OLAMA_HOST=127.0.0.1:11435`，网页同步切换端口。0.3 客户端忽略 `OLLAMA_HOST`，发送管理、文件和推理请求之前会检查 `/api/runtime`。旧版服务需同步升级。这项检查用于识别误连，不能替代身份认证。
+若 11434 已占用，在两个终端都先设置 `export BURNCLOUD_HOST=127.0.0.1:11435`，网页同步切换端口。客户端忽略 `OLLAMA_HOST`，发送管理、文件和推理请求之前会检查 `/api/runtime`。旧版服务需同步升级。这项检查用于识别误连，不能替代身份认证。
 
 ### 从网络安装
 
-服务可在 `OLAMA_REGISTRY=off` 下直接下载指定文件。HTTPS 下载必须提供可信 SHA-256。不要将敏感的签名 URL 写入命令历史或公开日志。直接 URL 和节点凭证两种方式只安装单文件权重。使用 P2P 时须在启动服务时启用节点功能，默认值为 `direct`。
+服务可在 `BURNCLOUD_REGISTRY=off` 下直接下载指定文件。HTTPS 下载必须提供可信 SHA-256。不要将敏感的签名 URL 写入命令历史或公开日志。直接 URL 和节点凭证两种方式只安装单文件权重。使用 P2P 时须在启动服务时启用节点功能，默认值为 `direct`。
 
 ```sh
-./olama deploy demo-url --url "$GGUF_URL" --sha256 "$GGUF_SHA256" --json
-./olama deploy demo-peer --peers-only --peer - < model.ticket
+./burncloud deploy demo-url --url "$GGUF_URL" --sha256 "$GGUF_SHA256" --json
+./burncloud deploy demo-peer --peers-only --peer - < model.ticket
 ```
 
-如果需要按名称自动下载，请用默认设置运行 `./olama serve`，然后执行 `./olama run smollm2:135m "Hello"`。按名称拉取默认使用 `registry.ollama.ai` 的 Registry V2 文件接口，也可以指定自有仓库。只有权重和模型设置从仓库获取，推理由本机完成。参见 [多源下载和断点续传](docs/p2p.md) 及 [可选的 Linux 服务安装和回滚](docs/deployment.md)。
+如果需要按名称自动下载，请用默认设置运行 `./burncloud serve`，然后执行 `./burncloud run smollm2:135m "Hello"`。按名称拉取默认使用 `registry.ollama.ai` 的 Registry V2 文件接口，也可以指定自有仓库。只有权重和模型设置从仓库获取，推理由本机完成。参见 [多源下载和断点续传](docs/p2p.md) 及 [可选的 Linux 服务安装和回滚](docs/deployment.md)。
 
 ## 2. 从源码构建
 
@@ -60,10 +68,10 @@ sudo apt-get install -y build-essential cmake clang libclang-dev
 rustup toolchain install 1.92.0 --profile minimal --component rustfmt,clippy
 rustup override set 1.92.0
 cargo build --locked --release
-./target/release/olama serve
+./target/release/burncloud serve
 ```
 
-第二个终端在项目根目录执行 `export PATH="$PWD/target/release:$PATH"`，即可使用下面的 `olama` 命令。也可通过 `cargo install --locked --path .` 安装到 Cargo 的二进制目录。
+第二个终端在项目根目录执行 `export PATH="$PWD/target/release:$PATH"`，即可使用下面的 `burncloud` 命令。也可通过 `cargo install --locked --path .` 安装到 Cargo 的二进制目录。
 
 默认构建适用于 Linux CPU。可按环境选择 `--features cuda`、`--features metal`、`--features vulkan` 或 `--features rocm`。需要匹配的编译工具链和驱动。这些后端未实测。构建时内存不足可设置 `CMAKE_BUILD_PARALLEL_LEVEL=2` 和 `CARGO_BUILD_JOBS=2`。
 
@@ -74,45 +82,45 @@ cargo build --locked --release
 以下按名称下载的示例假设启动服务时启用了仓库。
 
 ```sh
-olama pull smollm2:135m
-olama show smollm2:135m --modelfile
-olama run smollm2:135m
-echo 'What is Rust?' | olama run smollm2:135m --verbose --num-predict 64
-olama create assistant -f examples/Modelfile
-olama run assistant 'Hello'
-olama cp assistant assistant-backup
-olama rm assistant-backup
-olama embed all-minilm 'hello world'
+burncloud pull smollm2:135m
+burncloud show smollm2:135m --modelfile
+burncloud run smollm2:135m
+echo 'What is Rust?' | burncloud run smollm2:135m --verbose --num-predict 64
+burncloud create assistant -f examples/Modelfile
+burncloud run assistant 'Hello'
+burncloud cp assistant assistant-backup
+burncloud rm assistant-backup
+burncloud embed all-minilm 'hello world'
 ```
 
 交互模式下可用 `/help`、`/show`、`/set system 文本`、`/set parameter temperature 0.2`、`/clear`、`/save 名称`、`/load 名称`、`/bye`。三引号可输入多行。保存会把对话写入派生模型，随后推送该模型会包含这些消息。网页历史存储在当前浏览器的本地存储中，清理站点数据会清空历史。
 
 ### P2P 下载
 
-两台机器分别启动 `olama serve`。在已安装模型的分享机上生成访问凭证。
+两台机器分别启动 `burncloud serve`。在已安装模型的分享机上生成访问凭证。
 
 ```sh
 umask 077
-olama p2p share smollm2:135m > model.ticket
+burncloud p2p share smollm2:135m > model.ticket
 ```
 
 把凭证安全传到接收机。凭证持有人可以下载对应权重。接收机运行以下命令。可在文件中每行放一个节点的凭证，以便同时从多个节点下载相同的权重。
 
 ```sh
-olama p2p fetch local-smollm - < model.ticket
-olama p2p status
-olama run local-smollm 'Hello'
+burncloud p2p fetch local-smollm - < model.ticket
+burncloud p2p status
+burncloud run local-smollm 'Hello'
 ```
 
-如果需要保留仓库的模板、系统提示和参数，改用 `olama pull smollm2:135m --peer - < model.ticket`。用 `olama p2p add - < model.ticket` 可保存来源，以后普通 pull 自动匹配。分享机用 `olama p2p unshare smollm2:135m` 撤销权限。凭证内含网络地址和访问密钥，避免公开。仅分发允许共享的模型。
+如果需要保留仓库的模板、系统提示和参数，改用 `burncloud pull smollm2:135m --peer - < model.ticket`。用 `burncloud p2p add - < model.ticket` 可保存来源，以后普通 pull 自动匹配。分享机用 `burncloud p2p unshare smollm2:135m` 撤销权限。凭证内含网络地址和访问密钥，避免公开。仅分发允许共享的模型。
 
 ### 导入本机 GGUF
 
 将可信的 GGUF 文件放入 `examples/model.gguf`，或修改 `examples/Modelfile.local` 的 FROM 路径。
 
 ```sh
-olama create local-chat -f examples/Modelfile.local
-olama run local-chat
+burncloud create local-chat -f examples/Modelfile.local
+burncloud run local-chat
 ```
 
 客户端根据 Modelfile 所在目录解析相对路径，计算 SHA-256 后把文件传给本地服务。服务端只按已上传的摘要或已存在的模型名创建模型。可用指令包括 FROM、SYSTEM、TEMPLATE、MESSAGE、PARAMETER、LICENSE。模板使用 Go text/template 兼容语法。未提供模板时优先使用权重内置模板。特殊模板函数和模型专用格式可能不兼容。
@@ -145,22 +153,22 @@ curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/js
 | OpenAI | GET /v1/models、/v1/models/{name}，POST /v1/chat/completions、/v1/completions、/v1/embeddings、/v1/responses | 常用文本参数、无状态 Responses、浮点及 Base64 向量 |
 | Anthropic | POST /v1/messages | 文本输入、系统提示、流式与非流式消息 |
 
-`/api/chat` 和 `/v1/chat/completions` 支持每轮至多一个函数请求。Olama 先用 JSON 语法约束输出，读完后返回参数，调用方负责验证和执行。工具模式不逐 token 返回参数。模型选择函数和参数的准确率需单独测试。Responses 和 Messages 暂不支持工具。Schema 输出受模型、上下文长度和 token 上限影响，客户端仍需检查结束原因和 JSON。
+`/api/chat` 和 `/v1/chat/completions` 支持每轮至多一个函数请求。BurnCloud Node 先用 JSON 语法约束输出，读完后返回参数，调用方负责验证和执行。工具模式不逐 token 返回参数。模型选择函数和参数的准确率需单独测试。Responses 和 Messages 暂不支持工具。Schema 输出受模型、上下文长度和 token 上限影响，客户端仍需检查结束原因和 JSON。
 
 ## 5. 设置与限制
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| OLAMA_HOST | 127.0.0.1:11434 | 只读取 OLAMA_HOST。服务仅监听本机回环地址 |
-| OLAMA_MODELS | ~/.olama/models | 独立的 manifests 和 blobs 存储目录。不要指向现有 Ollama 模型目录 |
-| OLAMA_REGISTRY | https://registry.ollama.ai | 设为 off 关闭仓库。仅显式配置仓库后才允许推送，目标须支持 Registry V2 单次上传 |
-| OLAMA_REGISTRY_PARALLELISM | 4 | 1–8 路 HTTP 分片下载。适用于直接 URL 和常规仓库拉取 |
-| OLAMA_REGISTRY_TOKEN | 未设置 | 仅对显式配置的同源仓库发送 Bearer 令牌。远程仓库请使用 HTTPS |
-| OLAMA_MAX_LOADED_MODELS | 1 | 可设 1–32。按最近使用顺序淘汰，权重相同的别名共享同一个槽 |
-| OLAMA_MAX_QUEUE | 16 | 可设 1–256。推理串行执行，队列满时返回 503 |
-| OLAMA_NUM_THREAD | 自动 | 小于 512 MiB 的权重默认 1 线程，其他最多 8。请求和模型的 num_thread 优先 |
-| OLAMA_P2P | direct | 按需使用 QUIC 直连。off 禁用，relay 允许外部中继。[端口、并发、读写限速与节点清单](docs/p2p.md) |
-| OLAMA_DEBUG | 未设置 | 设置后输出原生引擎日志 |
+| BURNCLOUD_HOST | 127.0.0.1:11434 | 服务仅监听本机回环地址 |
+| BURNCLOUD_MODELS | ~/.burncloud/models | 独立的 manifests 和 blobs 存储目录。不要指向现有 Ollama 模型目录 |
+| BURNCLOUD_REGISTRY | https://registry.ollama.ai | 设为 off 关闭仓库。仅显式配置仓库后才允许推送，目标须支持 Registry V2 单次上传 |
+| BURNCLOUD_REGISTRY_PARALLELISM | 4 | 1–8 路 HTTP 分片下载。适用于直接 URL 和常规仓库拉取 |
+| BURNCLOUD_REGISTRY_TOKEN | 未设置 | 仅对显式配置的同源仓库发送 Bearer 令牌。远程仓库请使用 HTTPS |
+| BURNCLOUD_MAX_LOADED_MODELS | 1 | 可设 1–32。按最近使用顺序淘汰，权重相同的别名共享同一个槽 |
+| BURNCLOUD_MAX_QUEUE | 16 | 可设 1–256。推理串行执行，队列满时返回 503 |
+| BURNCLOUD_NUM_THREAD | 自动 | 小于 512 MiB 的权重默认 1 线程，其他最多 8。请求和模型的 num_thread 优先 |
+| BURNCLOUD_P2P | direct | 按需使用 QUIC 直连。off 禁用，relay 允许外部中继。[端口、并发、读写限速与节点清单](docs/p2p.md) |
+| BURNCLOUD_DEBUG | 未设置 | 设置后输出原生引擎日志 |
 
 默认驻留 5 分钟。请求中 `keep_alive` 可用秒数、`"30s"`、`"5m"` 等时间值。0 表示完成即卸载，负值表示不按时间卸载。模型仍可能因槽位不足而被淘汰。上下文范围为 32–32768，默认 4096，实际以模型能力和可用内存为限。请根据内存设置驻留数量。每次请求新建上下文，不跨请求复用 KV 缓存。
 
@@ -178,12 +186,12 @@ cargo test --no-default-features --locked
 cargo doc --locked --no-deps
 ```
 
-真实权重测试使用独立进程和临时目录。设置 `OLAMA_TEST_CHAT` 和 `OLAMA_TEST_EMBED` 指向 SmolLM2 135M 及 all-minilm GGUF，运行 `bash scripts/test-real.sh --release`。如果本机已有参考权重，也可直接使用脚本按摘要查找。
+真实权重测试使用独立进程和临时目录。设置 `BURNCLOUD_TEST_CHAT` 和 `BURNCLOUD_TEST_EMBED` 指向 SmolLM2 135M 及 all-minilm GGUF，运行 `bash scripts/test-real.sh --release`。如果本机已有参考权重，也可直接使用脚本按摘要查找。
 
-测试无仓库分发时，只需要设置 `OLAMA_TEST_EMBED`，并安装 Python 3.11+ 和 OpenSSL。下面的脚本启动临时 HTTPS 源和三个独立进程。下载端必须从两个 QUIC 节点收到完整权重，再在源站和发送端都停止后生成向量。临时证书只供子进程使用。
+测试无仓库分发时，只需要设置 `BURNCLOUD_TEST_EMBED`，并安装 Python 3.11+ 和 OpenSSL。下面的脚本启动临时 HTTPS 源和三个独立进程。下载端必须从两个 QUIC 节点收到完整权重，再在源站和发送端都停止后生成向量。临时证书只供子进程使用。
 
 ```sh
-python3 scripts/test-distribution.py target/release/olama
+python3 scripts/test-distribution.py target/release/burncloud
 ```
 
 性能对照单独执行。测试启动隔离进程，依次比较单个和两个限速节点，各测三次，并核对摘要与字节数。

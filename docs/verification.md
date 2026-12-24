@@ -1,4 +1,6 @@
-# Olama 0.3.0 验证记录
+# BurnCloud Node 验证说明
+
+本文保留 0.3.0 的实测条件与结果，复现命令已更新到 0.3.1。新版本的检查结果记录在对应提交的 PR 中。
 
 2026 年 12 月 24 日，Debian 13 x86_64，Rust 1.92.0，Linux CPU 后端。所有服务在隔离目录运行。测试使用本机回环网络，模型权重未提交到 Git。参考权重和摘要见 [0.2.0 验证记录](verification-0.2.0.md)。
 
@@ -20,13 +22,13 @@
 2. 停止 HTTPS 服务。节点 C 接收两份私有凭证，使用 `deploy --peers-only --peer -` 取得全部权重。一次实测中，两个节点分别供给 20,971,520 和 24,977,696 字节，仓库和缓存供给均为零。任务分配由实际完成顺序决定。
 3. 节点 C 核对权重摘要和驻留状态。停止两个分享进程后，它仍能用已部署的模型生成 384 维向量。
 
-复现时，设置 `OLAMA_TEST_CHAT` 和 `OLAMA_TEST_EMBED` 为两个参考 GGUF 的绝对路径。Python 分发脚本需要 Python 3.11+ 和 OpenSSL。
+复现时，设置 `BURNCLOUD_TEST_CHAT` 和 `BURNCLOUD_TEST_EMBED` 为两个参考 GGUF 的绝对路径。Python 分发脚本需要 Python 3.11+ 和 OpenSSL。
 
 ```sh
 cargo build --locked --release
 bash scripts/test-real.sh --release
-python3 scripts/test-distribution.py target/release/olama
-python3 deploy/test-user.py target/release/olama
+python3 scripts/test-distribution.py target/release/burncloud
+python3 deploy/test-user.py target/release/burncloud
 ```
 
 ## 验证边界

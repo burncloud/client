@@ -13,11 +13,11 @@ import tempfile
 import threading
 from contextlib import ExitStack, contextmanager
 
-if len(sys.argv) != 2 or "OLAMA_TEST_EMBED" not in os.environ:
-    sys.exit("Set OLAMA_TEST_EMBED and pass the path to the built olama executable")
+if len(sys.argv) != 2 or "BURNCLOUD_TEST_EMBED" not in os.environ:
+    sys.exit("Set BURNCLOUD_TEST_EMBED and pass the path to the built burncloud executable")
 
 BINARY = Path(sys.argv[1]).resolve(strict=True)
-WEIGHT = Path(os.environ["OLAMA_TEST_EMBED"]).resolve(strict=True)
+WEIGHT = Path(os.environ["BURNCLOUD_TEST_EMBED"]).resolve(strict=True)
 SIZE = WEIGHT.stat().st_size
 with WEIGHT.open("rb") as f:
     PIN = hashlib.file_digest(f, "sha256").hexdigest()
@@ -84,17 +84,17 @@ def https(root):
 
 @contextmanager
 def node(root, name):
-    env = dict(PATH=str(root), HOME=str(root), OLAMA_REGISTRY="off",
-               OLAMA_HOST="127.0.0.1:0", OLAMA_MODELS=str(root / name),
-               SSL_CERT_FILE=str(root / "ca.pem"), OLAMA_P2P="direct",
-               OLAMA_NUM_THREAD="1", TOKIO_WORKER_THREADS="2",
-               OLAMA_P2P_UPLOAD_BPS=str(8 * 1024 * 1024))
+    env = dict(PATH=str(root), HOME=str(root), BURNCLOUD_REGISTRY="off",
+               BURNCLOUD_HOST="127.0.0.1:0", BURNCLOUD_MODELS=str(root / name),
+               SSL_CERT_FILE=str(root / "ca.pem"), BURNCLOUD_P2P="direct",
+               BURNCLOUD_NUM_THREAD="1", TOKIO_WORKER_THREADS="2",
+               BURNCLOUD_P2P_UPLOAD_BPS=str(8 * 1024 * 1024))
     with subprocess.Popen([BINARY, "serve"], stderr=subprocess.PIPE,
                           env=env, text=True) as proc:
         try:
             line = proc.stderr.readline()
             assert " · http://127.0.0.1:" in line, line
-            env["OLAMA_HOST"] = line.strip().split(" · ")[1].removesuffix("/ui")
+            env["BURNCLOUD_HOST"] = line.strip().split(" · ")[1].removesuffix("/ui")
             def drain():
                 for _ in proc.stderr:
                     pass
@@ -150,5 +150,5 @@ def main(root):
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("Run with assertions enabled")
-    with tempfile.TemporaryDirectory(prefix="olama-distribution-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="burncloud-distribution-") as tmp:
         main(Path(tmp))

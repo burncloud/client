@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用临时用户目录、模拟的服务管理器和真实 Olama 进程验证安装与回退。"""
+"""用临时用户目录、模拟的服务管理器和真实 BurnCloud Node 进程验证安装与回退。"""
 import fcntl
 import hashlib
 import os
@@ -38,6 +38,15 @@ class Controller(socketserver.StreamRequestHandler):
 
     def control(self, args, manager):
         action = args[0]
+        if args[-1] == "olama.service":
+            # 旧服务只允许查询状态，迁移测试不能自动启停或覆盖旧服务。
+            if action == "is-active":
+                return not manager.legacy_active, ""
+            if action == "is-enabled":
+                return not manager.legacy_enabled, ""
+            manager.legacy_mutated = True
+            return 1, ""
+        assert action == "daemon-reload" or args[-1] == "burncloud-node.service"
         active = manager.node is not None and manager.node.poll() is None
         if action == "show":
             if "--property=MainPID" in args:
@@ -58,8 +67,9 @@ class Controller(socketserver.StreamRequestHandler):
                 manager.node.send_signal(signal.SIGINT)
                 manager.node.wait(timeout=10)
             if action != "stop":
+                settings = dict(line.split("=", 1) for line in manager.config.read_text().splitlines())
                 manager.node = subprocess.Popen(
-                    [manager.binary, "serve"], env=manager.env,
+                    [manager.binary, "serve"], env={**manager.env, **settings},
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
@@ -72,19 +82,30 @@ class Controller(socketserver.StreamRequestHandler):
 
 
 def exercise(root, source, manager):
-    config = root / ".config/olama/service.env"
+    config = root / ".config/burncloud-node/service.env"
     config.parent.mkdir(parents=True)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    settings = f"OLAMA_HOST=127.0.0.1:{port}\nOLAMA_P2P=off\n"
+    settings = f"BURNCLOUD_HOST=127.0.0.1:{port}\nBURNCLOUD_P2P=off\n"
     config.write_text(settings)
     config.chmod(0o600)
-    manager.unit = root / ".config/systemd/user/olama.service"
+    manager.config = config
+    manager.unit = root / ".config/systemd/user/burncloud-node.service"
     manager.unit.parent.mkdir(parents=True)
-    manager.binary = root / ".local/lib/olama/olama"
+    manager.binary = root / ".local/lib/burncloud-node/burncloud"
     manager.enabled = False
     manager.fail = False
+    manager.legacy_active = False
+    manager.legacy_enabled = False
+    manager.legacy_mutated = False
+    legacy_unit = manager.unit.with_name("olama.service")
+    legacy_unit.write_text("legacy service")
+    legacy_config = root / ".config/olama/service.env"
+    legacy_config.parent.mkdir(parents=True)
+    legacy_settings = settings.replace("BURNCLOUD_", "OLAMA_")
+    legacy_config.write_text(legacy_settings)
+    legacy_config.chmod(0o600)
     marker = root / ".olama/models/sentinel"
     marker.parent.mkdir(parents=True)
     marker.write_text("keep")
@@ -101,10 +122,9 @@ def exercise(root, source, manager):
     manager.env = {
         "PATH": str(commands), "HOME": str(root), "TEST_PORT": str(manager.server_address[1]),
         "TEST_KEY": manager.key,
-        "OLAMA_HOST": f"127.0.0.1:{port}", "OLAMA_P2P": "off",
         "TOKIO_WORKER_THREADS": "2", "LC_ALL": "C", "CARGO_TARGET_DIR": str(root / "build"),
     }
-    installer = Path(__file__).resolve().with_name("olama-user.sh")
+    installer = Path(__file__).resolve().with_name("burncloud-node-user.sh")
 
     def run(*args, expect=True):
         p = subprocess.run(
@@ -112,7 +132,13 @@ def exercise(root, source, manager):
             text=True, timeout=50, cwd=root,
         )
         assert (p.returncode == 0) == expect, (args, p.stdout, p.stderr)
-        assert marker.read_text() == "keep" and config.read_text() == settings
+        assert marker.read_text() == "keep" and not manager.legacy_mutated
+        assert legacy_unit.read_text() == "legacy service"
+        assert legacy_config.read_text() == legacy_settings
+        if settings is None:
+            assert not config.exists()
+        else:
+            assert config.read_text() == settings
         return p.stdout
 
     def digest(path):
@@ -123,6 +149,21 @@ def exercise(root, source, manager):
             return h.hexdigest()
 
     checksum = digest(source)
+    manager.legacy_active = True
+    run("install", source, expect=False)
+    manager.legacy_active = False
+    manager.legacy_enabled = True
+    run("install", source, expect=False)
+    manager.legacy_enabled = False
+    assert not manager.binary.exists() and not manager.unit.exists()
+    config.unlink()
+    settings = None
+    run("install", source, expect=False)
+    assert not manager.binary.parent.exists()
+    # 复制旧配置后，安装器接受旧变量名。新旧变量共存时优先使用新变量。
+    settings = legacy_settings
+    shutil.copyfile(legacy_config, config)
+    config.chmod(0o600)
     manager.unit.write_text("foreign")
     run("install", source, expect=False)
     assert manager.unit.read_text() == "foreign"
@@ -134,6 +175,9 @@ def exercise(root, source, manager):
     assert not manager.enabled and not manager.binary.exists() and not manager.unit.exists()
     run("install", source, "--sha256", checksum)
     assert manager.enabled and digest(manager.binary) == checksum
+    assert f":{port}/ui" in run("status")
+    settings = "OLAMA_HOST=127.0.0.1:1\n" + legacy_settings.replace("OLAMA_", "BURNCLOUD_")
+    config.write_text(settings)
     assert f":{port}/ui" in run("status")
     run("rollback", expect=False)
     process = manager.node
@@ -154,7 +198,7 @@ def exercise(root, source, manager):
     run("status", expect=False)
     config.chmod(0o600)
     # 在 ELF 末尾附加标识，使两个同版本构建有不同摘要，不改动原文件。
-    other = root / "build/release/olama"
+    other = root / "build/release/burncloud"
     other.parent.mkdir(parents=True)
     shutil.copyfile(source, other)
     with other.open("ab") as f:
@@ -173,14 +217,14 @@ def exercise(root, source, manager):
     manager.binary.with_name("previous").write_bytes(b"broken backup")
     run("rollback", expect=False)
     run("status")
-    print("通过：独立服务保护、摘要、首次失败、安装、幂等、升级、回退、失败恢复、损坏备份、数据保留")
+    print("旧版服务保护、配置迁移、摘要、安装、幂等、升级、回退、失败恢复、损坏备份及数据保留均通过")
 
 
 def main():
     if len(sys.argv) != 2:
-        sys.exit("python3 deploy/test-user.py target/release/olama")
+        sys.exit("python3 deploy/test-user.py target/release/burncloud")
     source = Path(sys.argv[1]).resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="olama-user-") as directory:
+    with tempfile.TemporaryDirectory(prefix="burncloud-node-user-") as directory:
         root = Path(directory)
         with socketserver.TCPServer(("127.0.0.1", 0), Controller) as server:
             server.key = secrets.token_hex(20)

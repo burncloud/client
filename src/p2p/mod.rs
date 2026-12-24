@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use stats::{Limits, Stats};
 use std::{
     collections::BTreeMap,
-    env,
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
@@ -31,7 +30,7 @@ use tokio::{
 pub const PIECE: u64 = 4 * 1024 * 1024;
 const MAX_PEERS: usize = 32;
 const MAX_REGISTERED: usize = 512;
-const PREFIX: &str = "olama1_";
+const PREFIX: &str = "burncloud1_";
 fn hash(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
@@ -109,6 +108,7 @@ impl Ticket {
             .decode(
                 link.trim()
                     .strip_prefix(PREFIX)
+                    .or_else(|| link.trim().strip_prefix("olama1_"))
                     .context("invalid peer ticket prefix")?,
             )
             .map_err(|_| anyhow::anyhow!("invalid peer ticket encoding"))?;
@@ -166,7 +166,7 @@ pub struct Network {
 }
 
 fn number(key: &str, default: u64, min: u64, max: u64) -> Result<u64> {
-    let Ok(v) = env::var(key) else {
+    let Ok(v) = crate::config::var(key) else {
         return Ok(default);
     };
     let n = v.parse().with_context(|| format!("invalid {key}"))?;
@@ -232,7 +232,7 @@ impl Shared {
         Ok(contacts)
     }
     fn require(&self) -> Result<()> {
-        ensure!(self.enabled, "P2P is disabled by OLAMA_P2P");
+        ensure!(self.enabled, "P2P is disabled by BURNCLOUD_P2P");
         Ok(())
     }
     async fn edit<F>(&self, change: F) -> Result<()>
@@ -325,10 +325,10 @@ impl Network {
         for t in cfg.peers.values() {
             t.validate()?;
         }
-        let mode = env::var("OLAMA_P2P").unwrap_or_else(|_| "direct".into());
+        let mode = crate::config::var("BURNCLOUD_P2P").unwrap_or_else(|_| "direct".into());
         ensure!(
             matches!(mode.as_str(), "off" | "direct" | "relay"),
-            "OLAMA_P2P must be off, direct or relay"
+            "BURNCLOUD_P2P must be off, direct or relay"
         );
         let rate = |name| -> Result<Limits> {
             let n = number(name, 0, 0, 1 << 40)?;
@@ -344,11 +344,11 @@ impl Network {
             edit: Mutex::new(()),
             enabled: mode != "off",
             relay: mode == "relay",
-            sources: env::var_os("OLAMA_P2P_SOURCES").map(Into::into),
-            parallelism: number("OLAMA_P2P_PARALLELISM", 6, 1, 16)? as usize,
+            sources: crate::config::var_os("BURNCLOUD_P2P_SOURCES").map(Into::into),
+            parallelism: number("BURNCLOUD_P2P_PARALLELISM", 6, 1, 16)? as usize,
             stats: Stats::default(),
-            up: rate("OLAMA_P2P_UPLOAD_BPS")?,
-            down: rate("OLAMA_P2P_DOWNLOAD_BPS")?,
+            up: rate("BURNCLOUD_P2P_UPLOAD_BPS")?,
+            down: rate("BURNCLOUD_P2P_DOWNLOAD_BPS")?,
             slots: Semaphore::new(4),
             indexing: Semaphore::new(1),
         };

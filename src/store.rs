@@ -1,7 +1,6 @@
 //! Local, content-addressed GGUF storage and registry V2 transport.
 //! A manifest is the commit point: no partially received file is reachable by name.
 use std::{
-    env,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -106,8 +105,8 @@ impl Store {
     pub fn new(root: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(root.join("blobs"))?;
         std::fs::create_dir_all(root.join("manifests"))?;
-        let registry = env::var("OLAMA_REGISTRY").ok();
-        let registry = Registry::configured(registry.as_deref())?;
+        let (registry, token) = crate::config::registry()?;
+        let registry = Registry::configured(registry.as_deref(), token)?;
         Ok(Self {
             network: crate::p2p::Network::new(root.clone())?,
             root,
@@ -612,11 +611,10 @@ struct Image {
 }
 
 impl Registry {
-    fn configured(base: Option<&str>) -> Result<Option<Self>> {
+    fn configured(base: Option<&str>, token: Option<String>) -> Result<Option<Self>> {
         if base == Some("off") {
             return Ok(None);
         }
-        let token = base.and_then(|_| env::var("OLAMA_REGISTRY_TOKEN").ok());
         Self::new(base, token).map(Some)
     }
 
@@ -628,7 +626,7 @@ impl Registry {
                 && url.password().is_none()
                 && url.query().is_none()
                 && url.fragment().is_none(),
-            "OLAMA_REGISTRY must be an HTTP(S) base URL without credentials, query or fragment"
+            "BURNCLOUD_REGISTRY must be an HTTP(S) base URL without credentials, query or fragment"
         );
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(20))
@@ -788,7 +786,7 @@ impl Store {
         if_missing: bool,
     ) -> Result<()> {
         let registry = self.registry.as_ref().context(
-            "registry disabled by OLAMA_REGISTRY=off; use a GGUF URL with SHA-256, a local GGUF or a peer ticket"
+            "registry disabled by BURNCLOUD_REGISTRY=off; use a GGUF URL with SHA-256, a local GGUF or a peer ticket"
         )?;
         let canonical = normalize(name)?;
         self.check_destination(&canonical, !if_missing).await?;
@@ -955,10 +953,10 @@ impl Store {
         let registry = self
             .registry
             .as_ref()
-            .context("push disabled by OLAMA_REGISTRY=off")?;
+            .context("push disabled by BURNCLOUD_REGISTRY=off")?;
         ensure!(
             registry.allow_push,
-            "push disabled: configure OLAMA_REGISTRY on the server"
+            "push disabled: configure BURNCLOUD_REGISTRY on the server"
         );
         let (repo, tag) = registry.repository(name)?;
         let model = self.get(name).await?;

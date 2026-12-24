@@ -16,13 +16,13 @@ use tokio::{
 const CHUNK: u64 = 4 << 20;
 
 pub(super) fn parallelism() -> Result<usize> {
-    match env::var("OLAMA_REGISTRY_PARALLELISM") {
+    match crate::config::var("BURNCLOUD_REGISTRY_PARALLELISM") {
         Err(env::VarError::NotPresent) => Ok(4),
         value => value
             .ok()
             .and_then(|v| v.parse().ok())
             .filter(|n| (1..=8).contains(n))
-            .context("OLAMA_REGISTRY_PARALLELISM must be in 1..=8"),
+            .context("BURNCLOUD_REGISTRY_PARALLELISM must be in 1..=8"),
     }
 }
 
