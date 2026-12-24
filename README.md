@@ -1,0 +1,169 @@
+# Olama 0.2.0
+
+Olama 是一个独立的本地模型服务。命令行和 HTTP 服务使用 Rust 编写，推理通过 `llama-cpp-2` 直接调用 llama.cpp。浏览器界面使用内嵌的 HTML、CSS 和 JavaScript。运行时无需 Ollama、Node.js 或 Python。
+
+项目以 Ollama 常用本地工作流为兼容目标。当前可运行单文件 GGUF 文本和向量模型，兼容范围见下表。软件包不含模型权重。
+
+**0.2 新增多源下载**。可从多个已授权节点直接接收模型，也可让模型仓库与节点同时供给分片。浏览器侧栏提供「P2P 传输」。默认不共享任何模型。详细配置见 [多源下载、授权与故障恢复](docs/p2p.md)。
+
+## 1. 开始使用
+
+Linux x86_64 CPU 预编译包使用 AVX2、FMA、F16C 和 BMI2 指令。需要 glibc 2.38 或更新版本，以及提供 GLIBCXX_3.4.29 的 libstdc++。不符合这些条件时请从源码构建。解压后在可执行文件所在目录运行以下命令。
+
+```sh
+./olama serve
+```
+
+保持这个终端运行。浏览器打开 [http://127.0.0.1:11434/ui](http://127.0.0.1:11434/ui)。也可以在同一目录打开另一个终端。
+
+```sh
+./olama run smollm2:135m "What is the capital of France?"
+./olama list
+./olama ps
+./olama stop smollm2:135m
+```
+
+第一次运行会按需下载模型。SmolLM2 135M 约 271 MB，适合快速验证流程。需要中文对话时，可另行尝试 `./olama run qwen2.5:0.5b`。当前验证只覆盖了该模型的对话模板。
+
+已有服务占用 11434 时，请在**两个终端**都先执行 `export OLAMA_HOST=127.0.0.1:11435`，再启动 Olama。浏览器访问相同端口下的 `/ui`。请先确认客户端所指的服务器再执行删除、复制或上传命令。
+
+## 2. 从源码构建
+
+需要 Rust 1.92 或更新版本、CMake、C/C++ 编译器和 libclang。首次构建会编译原生推理引擎。以下示例适用于已安装 rustup 的 Debian 或 Ubuntu 系统。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential cmake clang libclang-dev
+rustup toolchain install 1.92.0 --profile minimal --component rustfmt,clippy
+rustup override set 1.92.0
+cargo build --locked --release
+./target/release/olama serve
+```
+
+第二个终端在项目根目录执行 `export PATH="$PWD/target/release:$PATH"`，即可使用下面的 `olama` 命令。也可通过 `cargo install --locked --path .` 安装到 Cargo 的二进制目录。
+
+默认构建适用于 Linux CPU。可按环境选择 `--features cuda`、`--features metal`、`--features vulkan` 或 `--features rocm`。需要匹配的编译工具链和驱动。这些后端未实测。构建时内存不足可设置 `CMAKE_BUILD_PARALLEL_LEVEL=2` 和 `CARGO_BUILD_JOBS=2`。
+
+只部署存储和传输节点时，可用 `cargo build --release --locked --no-default-features` 跳过 llama.cpp。该程序支持导入、拉取、分享和接收，无法生成文本或向量。两个构建方式输出同名可执行文件，需并存时请指定不同的 `--target-dir`。
+
+## 3. 操作示例
+
+```sh
+olama pull smollm2:135m
+olama show smollm2:135m --modelfile
+olama run smollm2:135m
+echo 'What is Rust?' | olama run smollm2:135m --verbose --num-predict 64
+olama create assistant -f examples/Modelfile
+olama run assistant 'Hello'
+olama cp assistant assistant-backup
+olama rm assistant-backup
+olama embed all-minilm 'hello world'
+```
+
+交互模式下可用 `/help`、`/show`、`/set system 文本`、`/set parameter temperature 0.2`、`/clear`、`/save 名称`、`/load 名称`、`/bye`。三引号可输入多行。保存会把对话写入派生模型，随后推送该模型会包含这些消息。网页历史存储在当前浏览器的本地存储中，清理站点数据会清空历史。
+
+### P2P 下载
+
+两台机器分别启动 `olama serve`。在已安装模型的分享机上生成访问凭证。
+
+```sh
+umask 077
+olama p2p share smollm2:135m > model.ticket
+```
+
+把凭证安全传到接收机。凭证持有人可以下载对应权重。接收机运行以下命令。可在文件中每行放一个节点的凭证，以便同时从多个节点下载相同的权重。
+
+```sh
+olama p2p fetch local-smollm - < model.ticket
+olama p2p status
+olama run local-smollm 'Hello'
+```
+
+如果需要保留仓库的模板、系统提示和参数，改用 `olama pull smollm2:135m --peer - < model.ticket`。用 `olama p2p add - < model.ticket` 可保存来源，以后普通 pull 自动匹配。分享机用 `olama p2p unshare smollm2:135m` 撤销权限。凭证内含网络地址和访问密钥，避免公开。仅分发允许共享的模型。
+
+### 导入本机 GGUF
+
+将可信的 GGUF 文件放入 `examples/model.gguf`，或修改 `examples/Modelfile.local` 的 FROM 路径。
+
+```sh
+olama create local-chat -f examples/Modelfile.local
+olama run local-chat
+```
+
+客户端根据 Modelfile 所在目录解析相对路径，计算 SHA-256 后把文件传给本地服务。服务端只按已上传的摘要或已存在的模型名创建模型。可用指令包括 FROM、SYSTEM、TEMPLATE、MESSAGE、PARAMETER、LICENSE。模板使用 Go text/template 兼容语法。未提供模板时优先使用权重内置模板。特殊模板函数和模型专用格式可能不兼容。
+
+## 4. HTTP 接口
+
+```sh
+curl -N http://127.0.0.1:11434/api/chat -d '{
+  "model":"smollm2:135m",
+  "messages":[{"role":"user","content":"What is the capital of France?"}],
+  "options":{"temperature":0,"num_predict":32}
+}'
+curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  "model":"smollm2:135m","messages":[{"role":"user","content":"Hello"}],
+  "max_tokens":32
+}'
+```
+
+原生对话和生成默认返回逐行 JSON。设置 `"stream":false` 可获得单个 JSON。OpenAI 和 Anthropic 文本接口默认不流式，设置 `"stream":true` 可获得 SSE。HTTP 推理需要先安装模型，命令行的 run 和 embed 可自动拉取。
+
+| 用途 | 路由 | 当前范围 |
+| --- | --- | --- |
+| 服务状态 | GET /、/api/version、/api/tags、/api/ps | 版本、已安装和驻留模型 |
+| 文本 | POST /api/chat、/api/generate | 多轮消息、流式输出、raw、停止词、JSON 和部分 JSON Schema、计时、预热与卸载 |
+| 向量 | POST /api/embed、/api/embeddings | 单条或批量文本、截断、归一化、可选维度 |
+| 模型管理 | POST /api/show、/api/create、/api/copy、/api/pull、/api/push，DELETE /api/delete | 单权重模型、别名、断点续传、文件校验、私有仓库推送 |
+| P2P | GET /api/p2p 及 POST /api/p2p/{share,unshare,add,remove,fetch} | 授权分享、节点管理、权重传输与进度。详见 [接口说明](docs/p2p.md) |
+| 二进制文件 | HEAD 或 POST /api/blobs/{digest} | 查询、上传并校验 SHA-256 |
+| OpenAI | GET /v1/models、/v1/models/{name}，POST /v1/chat/completions、/v1/completions、/v1/embeddings、/v1/responses | 常用文本参数、无状态 Responses、浮点及 Base64 向量 |
+| Anthropic | POST /v1/messages | 文本输入、系统提示、流式与非流式消息 |
+
+`/api/chat` 和 `/v1/chat/completions` 支持每轮至多一个函数请求。Olama 先用 JSON 语法约束输出，读完后返回参数，调用方负责验证和执行。工具模式不逐 token 返回参数。模型选择函数和参数的准确率需单独测试。Responses 和 Messages 暂不支持工具。Schema 输出受模型、上下文长度和 token 上限影响，客户端仍需检查结束原因和 JSON。
+
+## 5. 设置与限制
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| OLAMA_HOST | 127.0.0.1:11434 | 未设置时也读取 OLLAMA_HOST。服务仅监听本机回环地址 |
+| OLAMA_MODELS | ~/.olama/models | 独立的 manifests 和 blobs 存储目录。不要指向现有 Ollama 模型目录 |
+| OLAMA_REGISTRY | https://registry.ollama.ai | 默认拉取公共模型。仅显式配置后才允许推送，目标须支持 Registry V2 单次上传 |
+| OLAMA_REGISTRY_TOKEN | 未设置 | 仅对显式配置的同源仓库发送 Bearer 令牌。远程仓库请使用 HTTPS |
+| OLAMA_MAX_LOADED_MODELS | 1 | 可设 1–32。按最近使用顺序淘汰，权重相同的别名共享同一个槽 |
+| OLAMA_MAX_QUEUE | 16 | 可设 1–256。推理串行执行，队列满时返回 503 |
+| OLAMA_NUM_THREAD | 自动 | 小于 512 MiB 的权重默认 1 线程，其他最多 8。请求和模型的 num_thread 优先 |
+| OLAMA_P2P | direct | 按需使用 QUIC 直连。off 禁用，relay 允许外部中继。[端口、并发、读写限速与节点清单](docs/p2p.md) |
+| OLAMA_DEBUG | 未设置 | 设置后输出原生引擎日志 |
+
+默认驻留 5 分钟。请求中 `keep_alive` 可用秒数、`"30s"`、`"5m"` 等时间值。0 表示完成即卸载，负值表示不按时间卸载。模型仍可能因槽位不足而被淘汰。上下文范围为 32–32768，默认 4096，实际以模型能力和可用内存为限。请根据内存设置驻留数量。每次请求新建上下文，不跨请求复用 KV 缓存。
+
+服务没有多用户鉴权。能访问同一主机回环端口的本地进程可以管理模型。不要将此服务直接暴露到公网。仅加载可信的权重和模板。文件摘要可校验传输完整性，无法证明发布者身份。模型 ID 使用权重摘要，模板或参数不同的派生模型可能显示相同 ID。
+
+本版本未实现官方账号和云模型、官方仓库签名推送、视觉与音频、Safetensors 转换、量化、LoRA、分片权重、并行批量生成、单独的思考内容输出、原生桌面安装器和外部应用启动器。未知推理参数可能被忽略。没有完成全版本或全模型兼容认证。
+
+## 6. 验证
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --no-default-features --locked
+cargo doc --locked --no-deps
+```
+
+真实权重测试会启动隔离服务，用临时目录导入模型。先下载 `smollm2:135m` 和 `all-minilm`。再运行 `bash scripts/test-real.sh --release`。如果仓库更新了摘要，设置 `OLAMA_TEST_CHAT` 和 `OLAMA_TEST_EMBED` 指向对应 GGUF 文件。
+
+性能对照单独执行。测试启动隔离进程，依次比较单个和两个限速节点，各测三次，并核对摘要与字节数。
+
+```sh
+cargo test --release --locked --test peer_transfer compare_one_and_two_senders -- --ignored --nocapture
+```
+
+可选 Python SDK 回归脚本需要运行中的服务和上述两个模型。脚本仅连接本机。安装依赖后执行以下命令。
+
+```sh
+python3 -m pip install ollama==0.6.5 openai==3.76.1 anthropic==2.25.0
+python3 scripts/check_sdks.py
+```
+
+参见 [本地验证记录](docs/verification.md)。兼容性参照 [Ollama CLI](https://docs.ollama.com/cli)、[HTTP API](https://docs.ollama.com/api/introduction)、[Modelfile](https://docs.ollama.com/modelfile)。推理依赖 [llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs) 和 [llama.cpp](https://github.com/ggml-org/llama.cpp)。

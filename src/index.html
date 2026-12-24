@@ -1,0 +1,1243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Olama</title>
+<style>
+:root {
+  color-scheme:light;
+  --bg:#fff; --side:#f7f7f6; --hover:#ececea; --text:#1b1c1d;
+  --sub:#6f7174; --line:#e5e5e3; --focus:#a4a6a8; --online:#269264; --warn:#b83b31;
+  --shadow:0 5px 18px #121a2408,0 1px 3px #121a2409;
+}
+:root.dark {
+  color-scheme:dark;
+  --bg:#1a1b1c; --side:#141516; --hover:#2b2c2e; --text:#f2f2f1;
+  --sub:#a5a6a8; --line:#37383a; --focus:#717477; --online:#61c98e; --warn:#ff897d;
+  --shadow:0 4px 20px #0002;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{height:100vh;height:100dvh;display:flex;margin:0;overflow:hidden;color:var(--text);background:var(--bg);font:14px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,p,pre{margin:0}
+h1{font-size:clamp(24px,3vw,30px);font-weight:600;letter-spacing:-.03em}
+h2{font-size:18px;font-weight:600}
+input,select,button,textarea{font:inherit;color:inherit;min-width:0}
+input,select,textarea{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:9px 12px}
+input::placeholder,textarea::placeholder{color:var(--sub)}
+button,select{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:9px;padding:8px 11px;background:transparent;white-space:nowrap;transition:background .13s}
+button:hover:not(:disabled),.active{background:var(--hover)}
+button:disabled{opacity:.38;cursor:default}
+:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.primary{background:var(--text);color:var(--bg);font-weight:500}
+.primary:hover:not(:disabled){background:var(--text);opacity:.82}
+.square{width:35px;height:35px;padding:0;flex-shrink:0}
+.icon{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.between{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.muted{color:var(--sub);font-size:13px}
+.warn{color:var(--warn)}
+.truncate{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+#sidebar{display:flex;flex-direction:column;width:258px;flex-shrink:0;padding:14px 14px max(14px,env(safe-area-inset-bottom));background:var(--side);border-right:1px solid var(--line)}
+.brand{font-size:20px;font-weight:650;letter-spacing:-.65px;padding-left:10px}
+.brand svg{height:28px;width:26px}
+#newChat{margin-top:20px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:11px 13px;box-shadow:0 1px 2px #00000006}
+#newChat:hover{border-color:var(--focus)}
+kbd{font:12px system-ui;letter-spacing:.05em}
+#historyTitle{margin:27px 9px 10px;font-size:12px}
+#history{overflow:auto;min-height:0}
+#history>div{gap:0;border-radius:9px;margin-bottom:2px}
+#history>div:hover{background:var(--hover)}
+#history .square{visibility:hidden;width:30px;color:var(--sub)}
+#history .icon{width:16px}
+#history>div:hover .square,#history>div:focus-within .square,#history>div.active .square{visibility:visible}
+#history p{padding:5px 10px;line-height:1.7}
+#sidebar footer{border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+#sidebar footer button{width:100%;justify-content:flex-start;padding:10px;gap:12px}
+#status{padding:10px 11px 4px;font-size:12px}
+#lamp{width:7px;height:7px;border-radius:50%;background:var(--focus);margin:0 5px}
+#lamp.online{background:var(--online)}
+#lamp.offline{background:var(--warn)}
+main{display:flex;flex-direction:column;min-width:0}
+#top{padding:14px 20px;gap:4px}
+#selector{position:relative;min-width:0;max-width:min(48vw,460px)}
+#model{appearance:none;font-size:16px;font-weight:550;min-width:0;max-width:100%;text-overflow:ellipsis;border:none;padding:7px 35px 7px 10px;background:transparent}
+#selector:hover{background:var(--side);border-radius:10px}
+#selector .icon{position:absolute;right:10px;top:10px;pointer-events:none;color:var(--sub);width:15px}
+#lang{font-size:13px;font-weight:500}
+#messages{overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
+.width{width:min(720px,calc(100% - 40px));margin:0 auto}
+#thread{padding:16px 0}
+.message{margin-bottom:28px;font-size:16px;line-height:1.8;overflow-wrap:anywhere}
+.user{margin-left:auto;max-width:86%;width:fit-content;white-space:pre-wrap;background:var(--hover);border-radius:19px;padding:9px 17px}
+.answer .head{font-size:14px;letter-spacing:-.3px;font-weight:650;margin:0 0 8px}
+.answer .head svg{width:22px;height:26px}
+.answer p{white-space:pre-wrap}
+.answer .tools{margin-top:7px;gap:3px}
+.answer .square{width:30px;height:30px}
+.answer .icon{width:16px}
+.code{border-radius:13px;border:1px solid var(--line);margin:12px 0;overflow:hidden}
+.code .row{padding:4px 12px;background:var(--side)}
+pre{padding:15px;overflow:auto;font-size:14px;line-height:1.6}
+.vector pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;font-size:13px}
+p code{background:var(--hover);padding:2px 5px;border-radius:4px;font-size:.91em}
+#workspace{display:flex;flex-direction:column;min-height:0;flex:1}
+#workspace.empty{overflow:auto}
+.empty #messages{display:none}
+#hero{text-align:center;padding-top:20px;margin:auto auto 26px}
+#hero>svg{width:80px;height:88px;display:block;margin:auto auto 15px}
+#hero p{margin-top:9px;font-size:14px}
+#workspace.empty #bottom{margin-bottom:auto;padding-bottom:clamp(30px,12vh,145px)}
+#bottom{padding:0 0 max(18px,env(safe-area-inset-bottom))}
+#composer,#pullForm{background:var(--bg);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:22px;padding:12px}
+#composer:focus-within,#pullForm:focus-within{border-color:var(--focus)}
+#prompt,#pullName{display:block;background:none;border:0;outline:none;font-size:16px;padding:5px 7px;width:100%}
+#prompt{resize:none;line-height:1.5;min-height:54px;max-height:min(32vh,220px)}
+#send{border-radius:50%;width:37px;height:37px}
+#send:disabled{opacity:.25}
+#system{font-size:13px;padding:7px}
+#hint{text-align:center;font-size:12px;margin:12px 0 0}
+#quick{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:18px}
+#quick button{font-size:13px;color:var(--sub);border-radius:22px;border:1px solid var(--line);padding:7px 13px}
+#quick .icon{width:15px;height:15px}
+#introPull{max-width:610px;margin:auto}
+#pullForm{padding:9px 10px;border-radius:18px}
+#pullProgress{margin:12px 3px;font-size:13px;overflow-wrap:anywhere}
+#pullOptions{margin:8px 3px 0;flex-wrap:wrap;gap:4px}
+#pullOptions label{gap:4px}
+#pullOptions input{accent-color:var(--text)}
+#pullOptions button{font-size:13px;padding:6px}
+#pullSources{margin-top:4px}
+progress{width:100%;accent-color:var(--online);height:7px}
+dialog{color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:22px;width:min(560px,calc(100% - 28px));box-shadow:0 16px 80px #0002;max-height:90dvh}
+dialog::backdrop{background:#0005}
+dialog header{margin-bottom:20px}
+dialog footer{margin-top:20px}
+#settings label{display:block;margin-top:16px;font-weight:500}
+#settings label>input,#settings label>textarea,#settings label>select{display:block;width:100%;margin-top:7px;font-weight:400}
+#settings textarea{resize:vertical;min-height:76px}
+#settings .row label{width:50%}
+#modelsTitle{margin:22px 0 10px}
+.modelRow{border-top:1px solid var(--line);padding:10px 0;gap:3px}
+.modelRow .name{font-weight:550}
+.modelRow .details{margin-top:2px;font-size:12px}
+.modelRow .square{width:32px}
+.badge{color:var(--online);margin-left:6px}
+#peerManager{overflow-wrap:anywhere}
+#peerManager header{margin-bottom:10px}
+#peerManager h3{font-size:14px;margin:0 0 8px}
+#peerManager .summary{padding:12px;background:var(--side);border:1px solid var(--line);border-radius:12px;line-height:1.7}
+#peerManager .metrics{display:flex;flex-wrap:wrap;gap:4px 13px;font-size:13px;font-variant-numeric:tabular-nums}
+#peerManager .meter{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+#peerManager .meter progress{display:block;margin:7px 0}
+#peerManager .meter details{margin-top:5px;font-size:12px;font-variant-numeric:tabular-nums}
+#peerManager summary{cursor:pointer}
+#peerManager .group{margin-top:14px;display:flex;flex-wrap:wrap;gap:4px}
+#peerManager .group button{padding:8px 10px;font-size:13px;flex:1 0 auto}
+#peerManager .group button[aria-pressed=true]{background:var(--hover);font-weight:550}
+#peerManager .page{margin:16px 0 0}
+#peerManager label{display:block;margin-top:14px;font-size:13px;font-weight:550}
+#peerManager textarea,#peerManager input{font-weight:400;display:block;margin-top:6px;width:100%}
+#peerManager textarea{font:12px/1.55 ui-monospace,monospace;resize:vertical;overflow-wrap:anywhere}
+#peerManager .buttons{margin-top:12px;flex-wrap:wrap;justify-content:flex-end}
+#peerManager .modelRow{flex-wrap:wrap}
+#peerManager .modelRow .grow{min-width:108px}
+#peerManager .modelRow button{font-size:13px;padding:8px}
+#peerManager .modelRow .muted{font-size:12px}
+#peerManager .modelRow .name{max-width:100%}
+#peerManager .modelRow:first-child{border:none}
+#peerManager #peerMessage:not(:empty),#peerManager #peerError:not(:empty){margin:12px 0 0}
+#peerManager #peerMessage{color:var(--online)}
+#privatePanel{padding:12px 14px;border-radius:12px;background:var(--side);margin:14px 0 8px}
+#peerManager #privatePanel label{margin:0}
+#shareTicket{height:72px}
+#peerActivity{padding-top:10px}
+#inspect{white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere;padding:13px;background:var(--side);border-radius:10px;max-height:58vh;overflow:auto}
+#toast{z-index:20;max-width:min(520px,90%);position:fixed;bottom:22px;left:50%;transform:translateX(-50%);box-shadow:var(--shadow);border-radius:13px;overflow-wrap:anywhere;white-space:pre-wrap;padding:12px 17px;background:var(--text);color:var(--bg)}
+#shade{position:fixed;inset:0;background:#0004;z-index:5;border-radius:0;display:none}
+#alert{overflow-wrap:anywhere;margin:8px auto;font-size:14px}
+@media(max-width:740px){
+  #sidebar{position:fixed;inset:0 auto 0 0;z-index:6;width:min(284px,85vw)}
+  #shade{display:block}
+  #top{padding:10px 9px;gap:1px}
+  #top .square{width:32px}
+  #model{font-size:14px;padding-left:5px}
+  #hero>svg{width:68px;height:74px}
+  #quick{gap:6px}
+  #quick button{padding:7px 10px}
+  .width{width:calc(100% - 26px)}
+  #thread{padding-top:12px}
+  #thread.width{width:calc(100% - 34px)}
+  #bottom{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  #workspace.empty #bottom{padding-bottom:8vh}
+  #pullName{font-size:16px}
+  #pullForm{padding:8px;gap:2px}
+  #pullForm .icon{display:none}
+  dialog{padding:16px}
+  #peerManager .group button{padding:8px 4px;font-size:12px}
+  #peerManager input,#peerManager textarea{font-size:16px}
+  #history .square{visibility:visible}
+}
+@media(max-height:540px){#hero>svg,#hero p,#quick,#hint{display:none}#hero{padding-top:4px;margin-bottom:12px}#workspace.empty #bottom{padding-bottom:12px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <symbol id="alpaca" viewBox="0 0 82 92">
+   <g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M17 84q-8-5-3-13c-7-3-7-13 0-16-7-6-3-13 1-14q-4-9 5-13C16 18 17 5 20 4c4-1 10 10 11 18q4-6 10-2 6-5 11 1C55 11 60 3 63 4c3 1 3 17-1 24q10 3 6 13c7 4 7 11 1 16 7 5 5 13-1 16q5 7-3 12"/>
+    <path d="M22 69c-9-6-6-15-2-19-2-9 4-15 11-14q4-6 10-3 6-4 11 2 11-1 11 14c6 10 1 22-11 24q-14 4-22 0"/>
+    <path d="M31 65q-3-9 5-11 5-2 11 0 8 4 4 11M36 63q3 3 5-1 2 4 6 1"/>
+   </g>
+   <g fill="currentColor"><ellipse cx="29" cy="49" rx="2.5" ry="3.2"/><ellipse cx="54" cy="49" rx="2.5" ry="3.2"/><path d="M37 58q4-2 8 0l-4 5z"/></g>
+  </symbol>
+ </defs>
+</svg>
+<button id="shade" hidden></button>
+<aside id="sidebar">
+ <div class="row between">
+  <div class="row brand"><svg aria-hidden="true"><use href="#alpaca"/></svg>Olama</div>
+  <button class="square muted" id="hideSide" data-icon="panel" data-label="收起侧栏|Hide sidebar"></button>
+ </div>
+ <button class="between" id="newChat"><span class="row" data-icon="edit"><span data-t="新对话|New chat"></span></span><kbd class="muted">⇧ ⌘ O</kbd></button>
+ <div id="historyTitle" class="muted" data-t="最近对话|Recent chats"></div>
+ <nav id="history" class="grow"></nav>
+ <footer>
+  <button id="manage" data-icon="box"><span data-t="管理模型|Manage models"></span><span id="modelCount" class="muted"></span></button>
+  <button id="peerMenu" data-icon="network"><span data-t="P2P 传输|P2P transfers"></span><span class="muted" id="peerBadge"></span></button>
+  <div class="row muted" id="status"><span id="lamp"></span><span id="statusText"></span></div>
+ </footer>
+</aside>
+<main class="grow">
+ <header id="top" class="row">
+  <button class="square" id="showSide" data-icon="panel" data-label="展开侧栏|Show sidebar" hidden></button>
+  <div id="selector"><select id="model" data-label="选择模型|Select model"></select></div>
+  <div class="grow"></div>
+  <button id="lang" class="square"></button>
+  <button id="theme" class="square"></button>
+  <button id="tune" class="square" data-icon="sliders" data-label="对话设置|Chat settings"></button>
+ </header>
+ <div id="workspace" class="empty">
+  <div class="grow" id="messages"><div id="thread" class="width" role="log"></div></div>
+  <div id="hero" class="width">
+   <svg aria-hidden="true"><use href="#alpaca"/></svg>
+   <h1 id="welcome"></h1>
+   <p id="intro" class="muted"></p>
+  </div>
+  <div id="bottom" class="width">
+   <div id="alert" class="warn" role="alert" hidden></div>
+   <div id="introPull" hidden>
+    <div id="pullPanel">
+     <form class="row" id="pullForm">
+      <input class="grow" id="pullName" required autocomplete="off" spellcheck="false" data-label="模型名称|Model name" data-placeholder="模型名称，例如 qwen2.5|Model name, e.g. qwen2.5">
+      <button type="button" id="cancelPull" class="primary" hidden data-icon="stop"><span data-t="停止下载|Cancel"></span></button>
+      <button class="primary" id="download" data-icon="download"><span data-t="下载模型|Download"></span></button>
+     </form>
+     <div class="row between muted" id="pullOptions">
+      <label class="row"><input type="checkbox" id="registryOnly"><span data-t="仅从仓库下载|Registry only"></span></label>
+      <button id="peerReceive" data-icon="network" data-label="使用 P2P 凭证|Use P2P tickets"><span data-t="使用 P2P 凭证|Use P2P tickets"></span></button>
+     </div>
+     <div id="pullProgress" hidden aria-live="polite">
+      <div id="pullStatus"></div><progress id="bar"></progress><div class="muted" id="pullSources"></div>
+     </div>
+    </div>
+   </div>
+   <form id="composer" hidden>
+    <textarea id="prompt" aria-label="Message" rows="1" data-placeholder="发送消息…|Send a message…" data-label="消息|Message"></textarea>
+    <div class="row between">
+     <div class="muted" id="vectorLabel" hidden data-t="文本向量|Text embedding"></div>
+     <button type="button" class="row muted" id="system" data-icon="sliders"><span data-t="系统提示词|System prompt"></span></button>
+     <button type="submit" class="primary square" id="send"></button>
+    </div>
+   </form>
+   <div id="quick"></div>
+   <p id="hint" class="muted" data-t="对话记录仅保存在当前浏览器。|Chat history is saved in this browser only."></p>
+  </div>
+ </div>
+</main>
+<dialog id="manager">
+ <header class="row between"><h2 data-t="管理模型|Manage models"></h2><button class="square close" data-icon="close" data-label="关闭|Close"></button></header>
+ <div id="managerPull"></div>
+ <div class="row between" id="modelsTitle">
+  <span data-t="已安装|Installed"></span>
+  <button id="refresh" class="square muted" data-icon="refresh" data-label="刷新|Refresh"></button>
+ </div>
+ <div id="installed"></div>
+ <div class="warn" id="managementError" role="alert"></div>
+</dialog>
+<dialog id="peerManager" aria-labelledby="peerTitle">
+ <header class="row between">
+  <h2 id="peerTitle" class="grow" data-t="P2P 传输|P2P transfers"></h2>
+  <button class="square muted" id="peerRefresh" data-icon="refresh" data-label="刷新|Refresh"></button>
+  <button class="square close" data-icon="close" data-label="关闭|Close"></button>
+ </header>
+ <section class="summary">
+  <div id="peerStatus"></div>
+  <div class="metrics muted" id="peerTotals"></div>
+  <div id="peerTransfers"></div>
+ </section>
+ <div id="peerError" class="warn" role="alert"></div>
+ <div id="peerContent" hidden>
+  <nav class="group">
+   <button data-page="receive" data-t="接收模型|Receive"></button>
+   <button data-page="sharing" data-t="共享模型|Share"></button>
+   <button data-page="sources" data-t="已保存的来源|Saved sources"></button>
+  </nav>
+  <section class="page" id="receive">
+   <p class="muted" data-t="仅接受可信来源的凭证。直接下载只接收 GGUF 权重，不访问模型仓库。|Only use trusted tickets. Direct download retrieves GGUF weights from peers without contacting the registry."></p>
+   <form id="peerForm" autocomplete="off">
+    <label><span data-t="私密凭证|Private tickets"></span>
+     <textarea id="privateIn" rows="3" required autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" data-placeholder="每行一个，同一文件可用多个来源|One per line. Use multiple sources for the same file."></textarea>
+    </label>
+    <label><span data-t="本地模型名称（仅直接下载时需要）|Local model name (downloads only)"></span>
+     <input id="fetchName" required autocomplete="off" spellcheck="false" autocapitalize="off" data-placeholder="例如 my-model|e.g. my-model">
+    </label>
+    <div class="row buttons">
+     <button type="button" id="saveSources" data-t="保存来源|Save sources"></button>
+     <button type="submit" id="peerFetch" class="primary" data-icon="download"><span data-t="直接下载|Download"></span></button>
+     <button type="button" id="peerCancel" class="primary" hidden data-icon="stop"><span data-t="停止下载|Cancel"></span></button>
+    </div>
+   </form>
+   <div id="peerActivity" class="muted" hidden><div id="peerProgress"></div><progress id="peerBar"></progress></div>
+  </section>
+  <section class="page" id="sharing" hidden>
+   <p class="muted" data-t="只共享有权分发的 GGUF 文件。持有凭证的人可下载权重，直到你停止共享。对话和配置不会共享。|Share only GGUF files you may distribute. Anyone with the ticket can download weights until sharing stops. Chats and settings stay private."></p>
+   <div id="privatePanel" hidden>
+    <label><span id="ticketLabel"></span>
+     <textarea readonly id="shareTicket" autocomplete="off" spellcheck="false" aria-label="Private ticket"></textarea>
+    </label>
+    <div class="row buttons">
+     <button id="hideTicket" data-t="隐藏凭证|Hide"></button>
+     <button id="copyTicket" class="primary" data-icon="copy"><span data-t="复制私密凭证|Copy private ticket"></span></button>
+    </div>
+   </div>
+   <div id="shareList"></div>
+  </section>
+  <section class="page" id="sources" hidden>
+   <p class="muted" data-t="常规下载会使用匹配文件的已保存来源。可在下载前勾选「仅从仓库下载」。|Ordinary pulls can use saved sources for matching files. Select Registry only to bypass them."></p>
+   <div id="sourceList"></div>
+   <button id="moreSources" data-t="＋ 添加来源|＋ Add sources"></button>
+  </section>
+  <p id="peerMessage" role="status"></p>
+ </div>
+</dialog>
+<dialog id="info">
+ <header class="row between"><h2 data-t="模型信息|Model information"></h2><button class="square close" data-icon="close" data-label="关闭|Close"></button></header>
+ <div id="inspect"></div>
+</dialog>
+<dialog id="preferences">
+ <header class="row between"><h2 data-t="对话设置|Chat settings"></h2><button class="square close" data-icon="close" data-label="关闭|Close"></button></header>
+ <form id="settings">
+  <label><span data-t="系统提示词|System prompt"></span><textarea rows="4" id="instruction" data-placeholder="留空使用模型默认指令|Leave blank to use the model default"></textarea></label>
+  <div class="row">
+   <label><span data-t="温度|Temperature"></span><input type="number" id="temperature" min="0" max="5" step="0.01" data-placeholder="默认|Default"></label>
+   <label><span data-t="上下文长度|Context length"></span><input type="number" id="num_ctx" min="32" max="32768" data-placeholder="默认|Default"></label>
+  </div>
+  <div class="row">
+   <label><span data-t="最大输出词元数|Max output tokens"></span><input type="number" id="num_predict" min="1" max="32768" data-placeholder="默认|Default"></label>
+   <label><span data-t="模型驻留时间|Keep alive"></span><select id="keep_alive"><option value="0" data-t="立即卸载|Unload after use"></option><option value="5m" data-t="5 分钟|5 minutes"></option><option value="30m" data-t="30 分钟|30 minutes"></option><option value="-1" data-t="一直保留|Forever"></option></select></label>
+  </div>
+  <footer class="row between"><button type="button" id="reset" data-t="恢复默认|Reset to defaults"></button><button class="primary" data-t="保存|Save"></button></footer>
+ </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const paths = {
+  network:'M4 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6M20 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5.5 15.4 10.5 7.6M13.5 7.6 18.5 15.4M7 18h10',
+  panel:'M3 4h18v16H3zM9 4v16', edit:'M12 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-7M20 2l2 2-12 12-3 1 1-3z',
+  sliders:'M3 7h5m4 0h9M3 17h9m4 0h5M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  down:'M6 9l6 6 6-6', up:'M12 20V4M5 11l7-7 7 7', close:'M6 6l12 12M18 6L6 18',
+  sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
+  moon:'M20.7 14A9 9 0 1 1 10 3.3 8 8 0 0 0 20.7 14Z',
+  box:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  download:'M12 3v12M7 10l5 5 5-5M3 15v5h18v-5', stop:'M6 6h12v12H6z',
+  trash:'M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7',
+  copy:'M9 9h12v12H9zM5 15H3V3h12v2', check:'M4 12l5 5L20 6',
+  refresh:'M3 11a9 9 0 1 1 2 7M3 5v6h6', info:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 11v5m0-9v.5',
+  code:'M8 6l-6 6 6 6m8-12 6 6-6 6m-3-15-2 18', idea:'M8 17c0-5-4-4-4-9a8 7 0 1 1 16 0c0 5-4 4-4 9zM10 21h4',
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const shape = document.createElementNS(svg.namespaceURI, name === 'alpaca' ? 'use' : 'path');
+  svg.setAttribute('aria-hidden','true');
+  if (name === 'alpaca') shape.setAttribute('href','#alpaca');
+  else {
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.classList.add('icon');
+    shape.setAttribute('d',paths[name]);
+    if (name === 'stop') shape.setAttribute('fill','currentColor');
+  }
+  svg.append(shape);
+  return svg;
+}
+function label(button, text) {
+  button.title = text;
+  button.setAttribute('aria-label',text);
+}
+function action(name, text, fn) {
+  const button = el('button','square');
+  button.append(icon(name));
+  label(button,text);
+  button.onclick = fn;
+  return button;
+}
+document.querySelectorAll('[data-icon]').forEach(n => n.prepend(icon(n.dataset.icon)));
+document.querySelectorAll('.close').forEach(n => n.onclick = () => n.closest('dialog').close());
+$('selector').append(icon('down'));
+const narrow = matchMedia('(max-width:740px)');
+const isMac = /mac|iphone|ipad/i.test(navigator.platform);
+document.querySelector('kbd').textContent = isMac ? '⇧ ⌘ O' : 'Ctrl ⇧ O';
+function read(key, initial) {
+  try { return JSON.parse(localStorage.getItem('olama.' + key)) ?? initial; }
+  catch { return initial; }
+}
+function write(key, value) {
+  try { localStorage.setItem('olama.' + key, JSON.stringify(value)); }
+  catch { toast(t('浏览器无法保存记录，请检查存储空间或权限。|Storage unavailable. Check space and browser permissions.')); }
+}
+let english = read('english',false), dark = read('dark',matchMedia('(prefers-color-scheme: dark)').matches);
+let historyList = read('history',[]), settings = read('settings',{}), selected = read('model','');
+let current = null, models = [], running = [], connected = null, working = null, pulling = null;
+let toastTimer, refreshId = 0;
+const t = pair => pair.split('|')[english ? 1 : 0];
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').hidden = true,4000);
+}
+function error(text = '') {
+  $('alert').textContent = text;
+  $('alert').hidden = !text;
+}
+function theme() {
+  document.documentElement.classList.toggle('dark', dark);
+  $('theme').replaceChildren(icon(dark ? 'sun' : 'moon'));
+  label($('theme'), t(dark ? '浅色模式|Light mode' : '深色模式|Dark mode'));
+}
+function language() {
+  document.documentElement.lang = english ? 'en' : 'zh-CN';
+  document.querySelectorAll('[data-t]').forEach(n => n.textContent = t(n.dataset.t));
+  document.querySelectorAll('[data-label]').forEach(n => label(n,t(n.dataset.label)));
+  document.querySelectorAll('[data-placeholder]').forEach(n => n.placeholder = t(n.dataset.placeholder));
+  $('lang').textContent = english ? '中' : 'EN';
+  label($('lang'), english ? '中文' : 'English');
+  theme();
+  renderModels();
+  renderHistory();
+  if (!working) renderThread();
+}
+$('lang').onclick = () => { english = !english; write('english',english); language(); };
+$('theme').onclick = () => { dark = !dark; write('dark',dark); theme(); };
+function sidebar(open) {
+  $('sidebar').hidden = !open;
+  $('showSide').hidden = open;
+  $('shade').hidden = !open || !narrow.matches;
+}
+$('hideSide').onclick = $('shade').onclick = () => sidebar(false);
+$('showSide').onclick = () => sidebar(true);
+narrow.onchange = () => sidebar(!narrow.matches);
+sidebar(!narrow.matches);
+
+async function api(path, body, method, signal) {
+  const response = await fetch('/api/'+path, {
+    method: method || (body ? 'POST' : 'GET'),
+    headers: body ? {'Content-Type':'application/json'} : {},
+    body: body ? JSON.stringify(body) : undefined, signal
+  });
+  if (!response.ok) {
+    const message = await response.text();
+    let detail;
+    try { detail = JSON.parse(message).error; } catch {}
+    throw new Error(detail || message || 'HTTP ' + response.status);
+  }
+  return response;
+}
+async function stream(path, body, consume, signal) {
+  const response = await api(path,{...body,stream:true},'POST',signal);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  function line(raw) {
+    if (!raw.trim()) return;
+    const data = JSON.parse(raw);
+    if (data.error) throw new Error(data.error);
+    consume(data);
+  }
+  try {
+    while (true) {
+      const {value,done} = await reader.read();
+      pending += decoder.decode(value,{stream:!done});
+      const rows = pending.split('\n');
+      pending = rows.pop();
+      for (const row of rows) line(row);
+      if (done) { line(pending); break; }
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}
+function size(bytes) {
+  const units = ['B','KB','MB','GB','TB'];
+  let i=0;
+  while(bytes>=1000 && i<4) { bytes /= 1000; i++; }
+  return Number(bytes.toFixed(1))+' '+units[i];
+}
+const kinds = new Map();
+function embedding(name) {
+  const m = models.find(item=>item.name === name);
+  return kinds.get(m?.digest || name) ?? /bert|gemma-embedding|embeddinggemma/.test(m?.details?.family || '');
+}
+async function inspectKind(name) {
+  const m = models.find(item=>item.name === name);
+  if (!m || kinds.has(m.digest || name)) return;
+  try {
+    const info = await (await api('show',{model:name})).json();
+    if (Array.isArray(info.capabilities)) {
+      kinds.set(m.digest || name,info.capabilities.includes('embedding') && !info.capabilities.includes('completion'));
+      if (name === selected) layout();
+    }
+  } catch { /* Older servers may omit capabilities. */ }
+}
+async function refresh() {
+  const id = ++refreshId;
+  try {
+    const [all,active] = await Promise.all([api('tags').then(r=>r.json()),api('ps').then(r=>r.json())]);
+    if (id !== refreshId) return;
+    models = all.models || [];
+    running = active.models || [];
+    connected = true;
+    if (!models.some(m => m.name === selected)) selected = models.find(m=>!embedding(m.name))?.name || models[0]?.name || '';
+    inspectKind(selected);
+  } catch {
+    if (id !== refreshId) return;
+    connected = false;
+  }
+  renderModels();
+}
+function renderModels() {
+  $('statusText').textContent = t(connected === null ? '正在连接…|Connecting…' : connected ? '本地服务已连接|Local server connected' : '本地服务未连接|Local server offline');
+  $('lamp').className = connected === null ? '' : connected ? 'online' : 'offline';
+  $('modelCount').textContent = models.length || '';
+  const select = $('model');
+  select.replaceChildren();
+  if (!models.length) select.add(new Option(t('选择模型|Select model'),''));
+  for (const m of models) select.add(new Option(m.name,m.name));
+  select.add(new Option(t('＋ 管理模型|＋ Manage models'),'@manage'));
+  select.value = selected;
+  const list = $('installed');
+  list.replaceChildren();
+  if (!models.length) list.append(el('p','muted',t('还没有本地模型|No local models')));
+  for (const m of models) {
+    const row = el('div','row modelRow'), details = el('div','grow');
+    const name = el('div','name truncate',m.name);
+    name.title = m.name;
+    const meta = el('div','muted details truncate',[size(m.size),m.details?.quantization_level].filter(Boolean).join(' · '));
+    const loaded = running.some(r => r.name === m.name || r.model === m.name);
+    if (loaded) meta.append(el('span','badge',t('运行中|Running')));
+    details.append(name,meta);
+    const choose = el('button','grow');
+    choose.append(details);
+    choose.disabled = !!working;
+    label(choose,t('使用模型|Use model')+' '+m.name);
+    choose.onclick = () => { selectModel(m.name); $('manager').close(); };
+    row.append(choose,action('info',t('查看信息|Show details'),()=>manageModel(m,'show')));
+    if (loaded) row.append(action('stop',t('卸载运行中的模型|Unload model'),()=>manageModel(m,'stop')));
+    row.append(action('network',t('P2P 共享|P2P share'),()=>openPeer('sharing',m.name)));
+    row.append(action('trash',t('删除模型|Delete model'),()=>manageModel(m,'delete')));
+    list.append(row);
+  }
+  ($('manager').open ? $('managerPull') : $('introPull')).append($('pullPanel'));
+  layout();
+}
+async function manageModel(m, task) {
+  $('managementError').textContent = '';
+  try {
+    if (task === 'show') {
+      const data = await (await api('show',{model:m.name})).json();
+      $('inspect').textContent = JSON.stringify(data,null,2);
+      $('info').showModal();
+      return;
+    }
+    if (task === 'stop') await api('generate',{model:m.name,keep_alive:0,stream:false});
+    else {
+      if (!confirm(t('确定从磁盘删除此模型？|Remove this model from disk?')+'\n'+m.name)) return;
+      await api('delete',{model:m.name},'DELETE');
+    }
+    await refresh();
+  } catch(e) { $('managementError').textContent=e.message; }
+}
+function manager() {
+  if (narrow.matches) sidebar(false);
+  $('managementError').textContent = '';
+  $('managerPull').append($('pullPanel'));
+  $('manager').showModal();
+  refresh();
+}
+$('manager').onclose = () => {
+  $('introPull').append($('pullPanel'));
+  layout();
+};
+$('manage').onclick = manager;
+$('refresh').onclick = refresh;
+function selectModel(name) {
+  selected = name;
+  $('model').value = name;
+  write('model',name);
+  inspectKind(name);
+  error();
+  layout();
+}
+$('model').onchange = () => {
+  if ($('model').value === '@manage') {
+    $('model').value = selected;
+    manager();
+  } else selectModel($('model').value);
+};
+/* Private tickets are only read from these controls. Never put them in
+   browser storage, URLs, progress messages, console output or chat history. */
+const peerDialog = $('peerManager');
+let peerState, peerTimer, peerRevision=0, peerBusy=false, receiving=null, peerEpoch=0, preferredShare;
+function peerStats(p) {
+  return [
+    size(p.speed_bps || 0)+'/s',
+    (p.peers || 0)+t(p.peers===1?' 个节点| peer':' 个节点| peers'),
+    'P2P '+size(p.peer_bytes || 0),
+    t('仓库 |Registry ')+size(p.origin_bytes || 0),
+    t('复用 |Reused ')+size(p.reused_bytes || 0),
+    t('重试 |Retries ')+(p.retries || 0)
+  ].join(' · ');
+}
+const transferLabels=new Map([
+  ['pulling manifest','正在读取模型清单'],
+  ['finding peers','正在查找节点'],
+  ['checking saved pieces','正在校验已下载的分块'],
+  ['downloading verified pieces','正在下载并校验分块'],
+  ['retrying piece on another source','正在从其他来源重试'],
+  ['using verified local weight','正在复用已校验的本地权重'],
+  ['falling back to registry','正在切换到模型仓库'],
+  ['verifying sha256 digest','正在校验 SHA-256'],
+  ['writing manifest','正在写入模型清单'],
+  ['success','下载完成']
+]);
+function transferLabel(status) {
+  if (english || !status) return status;
+  return transferLabels.get(status) || status.replace(/^pulling /,'正在下载 ');
+}
+function progressText(p) {
+  const done=p.completed || 0;
+  return p.total ? size(done)+' / '+size(p.total)+' ('+Math.floor(100*done/p.total)+'%)' : '';
+}
+function showMeter(bar,p) {
+  if (p.total > 0) bar.value = (p.completed || 0) / p.total;
+  else bar.removeAttribute('value');
+}
+function clearTicket() {
+  $('privatePanel').hidden = true;
+  $('ticketLabel').textContent = $('shareTicket').value = '';
+}
+function peerPage(name) {
+  for (const button of peerDialog.querySelectorAll('[data-page]')) {
+    const show = button.dataset.page === name;
+    button.setAttribute('aria-pressed',String(show));
+    $(button.dataset.page).hidden = !show;
+  }
+  if (name!=='sharing') clearTicket();
+  if (name!=='receive') $('privateIn').value='';
+  $('peerMessage').textContent = $('peerError').textContent = '';
+}
+function peerActions() {
+  const busy=peerBusy || !!receiving;
+  $('saveSources').disabled = $('privateIn').disabled = $('fetchName').disabled = busy;
+  $('peerFetch').disabled = peerBusy;
+  $('peerFetch').hidden = !!receiving;
+  $('peerCancel').hidden = !receiving;
+  for (const btn of peerDialog.querySelectorAll('#shareList button,#sourceList button')) btn.disabled=peerBusy;
+  $('peerBadge').textContent = receiving ? t('下载中|Receiving') : '';
+}
+function compactId(text) {
+  return String(text||'').replace(/^sha256:/,'').slice(0,12);
+}
+function peerRow(title,meta) {
+  const row=el('div','row modelRow');
+  const info=el('div','grow');
+  const name=el('div','truncate name',title);
+  name.title=title;
+  info.append(name,el('div','muted',meta));
+  row.append(info);
+  return row;
+}
+function peerButton(pair,fn) {
+  const button=el('button','',t(pair));
+  button.onclick=fn;
+  return button;
+}
+function peerLists(state) {
+  const list=$('shareList'), sources=$('sourceList');
+  list.replaceChildren();
+  sources.replaceChildren();
+  const active=new Map((state.shares||[]).map(s=>[s.model,s]));
+  const available=new Map(models.map(m=>[m.name,m]));
+  for (const [name,shared] of active) if(!available.has(name)) available.set(name,shared);
+  const ordered=[...available].sort(([a],[b])=>Number(b===preferredShare)-Number(a===preferredShare));
+  for (const [name,m] of ordered) {
+    const shared=active.get(name);
+    const meta=shared ? t('共享中 · 已上传 |Shared · Sent ')+size(shared.uploaded||0) : size(m.size);
+    const row=peerRow(name,meta);
+    if (shared) row.append(peerButton('停止共享|Unshare',()=>peerAction('unshare',{model:name})));
+    const button=peerButton(shared?'获取凭证|Get ticket':'开始共享|Share',()=>peerAction('share',{model:name}));
+    if(name===preferredShare) button.className='primary';
+    row.append(button);
+    list.append(row);
+  }
+  if (!available.size) list.append(el('div','modelRow muted',t('还没有可共享的本地模型。|No local models to share.')));
+  for (const p of state.peers||[]) {
+    const meta='SHA-256 '+compactId(p.digest)+' · '+size(p.size);
+    const row=peerRow(t('节点 |Peer ')+compactId(p.node_id),meta);
+    row.title=p.id;
+    row.append(peerButton('移除|Remove',()=>peerAction('remove',{id:p.id})));
+    sources.append(row);
+  }
+  if (!sources.children.length) sources.append(el('div','modelRow muted',t('尚未保存来源。|No saved sources yet.')));
+  peerActions();
+}
+function renderPeerStatus(state) {
+  $('peerContent').hidden=!state.enabled;
+  if (!state.enabled) {
+    $('peerStatus').textContent=t('服务端已关闭 P2P。|P2P is disabled on this server.');
+    $('peerTotals').replaceChildren();
+    $('peerTransfers').replaceChildren();
+    clearTicket();
+    peerState=null;
+    return;
+  }
+  const rate=k=>state[k]?size(state[k])+'/s':t('无限制|Unlimited');
+  $('peerStatus').textContent = [
+    t(state.relay?'允许中继|Relay enabled':'仅直连|Direct only'),
+    t('并发数 |Parallelism ')+state.parallelism,
+    state.node_id ? t('本机 |Local ')+compactId(state.node_id) : ''
+  ].filter(Boolean).join(' · ');
+  $('peerTotals').replaceChildren(
+    el('span','', t('已下载 |Received ')+size(state.downloaded||0)+' ↓'),
+    el('span','', t('已上传 |Sent ')+size(state.uploaded||0)+' ↑')
+  );
+  $('peerTotals').append(el('span','',t('限速 |Limits ')+rate('download_limit_bps')+' ↓  '+rate('upload_limit_bps')+' ↑'));
+  const expanded=new Set([...$('peerTransfers').querySelectorAll('details[open]')].map(d=>d.dataset.digest));
+  $('peerTransfers').replaceChildren();
+  const tasks=state.active || [];
+  for (const p of (tasks.length ? tasks : state.last?[state.last]:[])) {
+    const meter=el('div','meter');
+    const top=el('div','row between');
+    const title=tasks.length?'传输中 · |Active · ':p.status==='interrupted'?'已中断 · |Interrupted · ':'上次传输 · |Last · ';
+    top.append(el('span','truncate grow',t(title)+p.model),el('span','muted',progressText(p)));
+    const bar=el('progress');
+    showMeter(bar,p);
+    meter.append(top,bar,el('div','muted',peerStats(p)));
+    if (p.sources?.length) {
+      const details=el('details');
+      details.dataset.digest=p.digest;
+      details.open=expanded.has(p.digest);
+      details.append(el('summary','',t('节点明细|Source details')));
+      for(const s of p.sources) {
+        const route=s.route==='direct'?t('直连|Direct'):s.route==='relay'?t('中继|Relay'):s.route;
+        details.append(el('div','muted',[compactId(s.node_id),route,size(s.bytes)].join(' · ')));
+      }
+      meter.append(details);
+    }
+    $('peerTransfers').append(meter);
+  }
+  const signature=JSON.stringify([state.shares,state.peers,models.map(m=>m.name)]);
+  if (signature!==peerState) {
+    peerState=signature;
+    peerLists(state);
+  }
+}
+async function peerRefresh() {
+  if(!peerDialog.open) return;
+  const id=++peerRevision;
+  clearTimeout(peerTimer);
+  try {
+    const state=await (await api('p2p')).json();
+    if (!peerDialog.open || id!==peerRevision) return;
+    renderPeerStatus(state);
+  } catch(e) {
+    if (id!==peerRevision) return;
+    $('peerStatus').textContent=t('无法获取 P2P 状态。|Cannot load P2P status.');
+    $('peerContent').hidden=true;
+    $('peerTotals').replaceChildren();
+    $('peerTransfers').replaceChildren();
+    peerState=null;
+  } finally {
+    if (peerDialog.open && id===peerRevision) peerTimer=setTimeout(peerRefresh,2000);
+  }
+}
+async function openPeer(page,model) {
+  if (narrow.matches) sidebar(false);
+  preferredShare=model;
+  peerEpoch++;
+  peerState=null;
+  $('peerContent').hidden=true;
+  $('peerStatus').textContent=t('正在读取传输状态…|Checking transfers…');
+  $('peerTransfers').replaceChildren();
+  $('peerTotals').replaceChildren();
+  peerPage(page);
+  peerDialog.showModal();
+  peerActions();
+  await refresh();
+  await peerRefresh();
+}
+peerDialog.onclose=()=>{
+  peerEpoch++;
+  peerRevision++;
+  clearTimeout(peerTimer);
+  clearTicket();
+  $('privateIn').value='';
+  if (!receiving) $('fetchName').value='';
+};
+$('peerMenu').onclick=$('peerReceive').onclick=()=>openPeer('receive');
+$('peerRefresh').onclick=async()=>{await refresh(); await peerRefresh();};
+peerDialog.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>peerPage(b.dataset.page));
+$('moreSources').onclick=()=>{peerPage('receive'); $('privateIn').focus();};
+$('hideTicket').onclick=clearTicket;
+$('copyTicket').onclick=async()=>{
+  try {
+    await navigator.clipboard.writeText($('shareTicket').value);
+    $('peerMessage').textContent=t('凭证已复制，请妥善保管。|Ticket copied. Keep it private.');
+  } catch {
+    $('shareTicket').focus();
+    $('shareTicket').select();
+    $('peerMessage').textContent=t('已选中凭证，请手动复制。|Ticket selected. Copy manually.');
+  }
+};
+function tickets() {
+  return $('privateIn').value.trim().split(/\s+/).filter(Boolean);
+}
+async function peerAction(task,body) {
+  if (peerBusy) return;
+  if(task==='add'&&!body.tickets.length){
+    $('privateIn').value='';
+    $('privateIn').reportValidity();
+    return;
+  }
+  const epoch=peerEpoch;
+  peerBusy=true;
+  peerActions();
+  $('peerMessage').textContent=$('peerError').textContent='';
+  clearTicket();
+  if(task==='share') $('peerMessage').textContent=t('正在校验权重…|Verifying weights…');
+  try {
+    const response=await (await api('p2p/'+task,body)).json();
+    if (!peerDialog.open || epoch!==peerEpoch) return;
+    $('peerMessage').textContent='';
+    if(task==='share'){
+      if(typeof response.ticket!=='string'||!response.ticket) throw new Error(t('未返回共享凭证。|No ticket returned.'));
+      if(!$('sharing').hidden){
+        $('privatePanel').hidden=false;
+        $('ticketLabel').textContent=body.model+' · '+t('私密凭证|Private ticket');
+        $('shareTicket').value=response.ticket;
+        $('privatePanel').scrollIntoView({block:'nearest'});
+      }
+    } else {
+      if(task==='add'){
+        $('privateIn').value='';
+        peerPage('sources');
+      }
+      $('peerMessage').textContent=t({add:'已保存来源。|Sources saved.',remove:'已移除来源。|Source removed.',unshare:'已停止共享。|Sharing stopped.'}[task]);
+    }
+  }catch(e){
+    if(epoch===peerEpoch) {
+      $('peerMessage').textContent='';
+      $('peerError').textContent=e.message;
+    }
+  } finally {
+    peerBusy=false;
+    peerActions();
+    peerRefresh();
+  }
+}
+$('saveSources').onclick=()=>peerAction('add',{tickets:tickets()});
+$('peerCancel').onclick=()=>receiving?.abort();
+$('peerForm').onsubmit=async event=>{
+  event.preventDefault();
+  const model=$('fetchName').value.trim(), list=tickets();
+  if (peerBusy||receiving) return;
+  $('peerMessage').textContent=$('peerError').textContent='';
+  if(!model||!list.length){
+    $('peerError').textContent=t('请填写凭证和本地模型名称。|Enter tickets and a local model name.');
+    return;
+  }
+  const replace=models.some(m=>[model.toLowerCase(),model.toLowerCase()+':latest'].includes(m.name));
+  if (replace && !confirm(t('本地已有同名模型，确认覆盖模型和本地设置？|Replace this local model and its settings?'))) return;
+  receiving=new AbortController();
+  $('peerActivity').hidden=false;
+  $('peerBar').removeAttribute('value');
+  $('peerProgress').textContent=t('正在连接节点…|Connecting to peers…');
+  peerActions();
+  let success=false;
+  try {
+    await stream('p2p/fetch',{model,tickets:list,replace},p=>{
+      success=p.status==='success';
+      $('peerProgress').textContent=[transferLabel(p.status),progressText(p)].filter(Boolean).join(' · ');
+      showMeter($('peerBar'),p);
+    },receiving.signal);
+    if(!success) throw new Error(t('传输中断，请重试。|Transfer interrupted. Try again.'));
+    $('privateIn').value=$('fetchName').value='';
+    const msg=model+' · '+t('下载完成|Download complete');
+    if (peerDialog.open) $('peerMessage').textContent=msg;
+    else toast(msg);
+    await refresh();
+    const match=models.find(m=>[model.toLowerCase(),model.toLowerCase()+':latest'].includes(m.name));
+    if (match && !working) selectModel(match.name);
+  }catch(e){
+    const msg=receiving.signal.aborted ? t('下载已停止，可用同一凭证继续。|Cancelled. Reuse the same tickets to resume.') : e.message;
+    if(peerDialog.open) $('peerError').textContent=msg;
+    else toast(msg);
+  }finally{
+    receiving=null;
+    $('peerActivity').hidden=true;
+    peerActions();
+    peerRefresh();
+  }
+};
+
+$('cancelPull').onclick = () => pulling?.abort();
+$('pullForm').onsubmit = async event => {
+  event.preventDefault();
+  const name = $('pullName').value.trim();
+  if (!name || pulling) return;
+  pulling = new AbortController();
+  $('cancelPull').hidden = false;
+  $('pullName').disabled = $('download').hidden = true;
+  $('pullProgress').hidden = false;
+  $('registryOnly').disabled = true;
+  $('pullSources').textContent = '';
+  $('pullStatus').className = 'muted';
+  $('pullStatus').textContent = t('正在连接模型仓库…|Connecting to registry…');
+  $('bar').hidden = false;
+  $('bar').removeAttribute('value');
+  let success = false;
+  try {
+    const body=$('registryOnly').checked?{model:name,p2p:false}:{model:name};
+    await stream('pull',body,p => {
+      success = p.status === 'success';
+      $('pullStatus').textContent = transferLabel(p.status);
+      if(p.total>0) $('pullStatus').textContent += ' · '+progressText(p);
+      showMeter($('bar'),p);
+      if (typeof p.peer_bytes==='number') $('pullSources').textContent=peerStats(p);
+    },pulling.signal);
+    if (!success) throw new Error(t('下载中断。请重试。|Download interrupted. Try again.'));
+    await refresh();
+    const match = models.find(m => m.name === name.toLowerCase() || m.name === name.toLowerCase()+':latest');
+    if (match && !working) selectModel(match.name);
+    $('pullName').value = '';
+    $('pullStatus').textContent = name+' · '+t('下载完成|Download complete');
+  } catch(e) {
+    $('pullStatus').className = pulling.signal.aborted ? 'muted' : 'warn';
+    $('pullStatus').textContent = pulling.signal.aborted ? t('已停止下载|Download cancelled') : e.message;
+  } finally {
+    pulling = null;
+    $('cancelPull').hidden = true;
+    $('registryOnly').disabled=false;
+    $('pullName').disabled = $('download').hidden = false;
+    $('bar').hidden = true;
+    layout();
+  }
+};
+
+const options = ['temperature','num_ctx','num_predict'];
+function formValues(config) {
+  $('instruction').value = config.system || '';
+  $('keep_alive').value = config.keep_alive ?? '5m';
+  for (const key of options) $(key).value = config.options?.[key] ?? '';
+}
+$('tune').onclick = $('system').onclick = () => {
+  formValues(settings);
+  $('preferences').showModal();
+};
+$('reset').onclick = () => formValues({});
+$('settings').onsubmit = event => {
+  event.preventDefault();
+  const keep = $('keep_alive').value;
+  settings = {system:$('instruction').value.trim(),keep_alive:keep.endsWith('m') ? keep : Number(keep),options:{}};
+  for (const key of options) {
+    if ($(key).value !== '') settings.options[key] = Number($(key).value);
+  }
+  write('settings',settings);
+  $('preferences').close();
+  layout();
+};
+function layout() {
+  const empty = !current?.messages.length;
+  const ready = !!selected || !!working;
+  $('workspace').classList.toggle('empty',empty);
+  $('hero').hidden = !empty;
+  $('welcome').textContent = t(ready ? '今天想聊什么？|What’s on your mind?' : '用 Olama 开始对话|Get started with Olama');
+  $('intro').hidden = ready;
+  $('intro').textContent = t('先下载一个模型，在本机运行。|Download a model to run on this machine.');
+  const vector = embedding(selected);
+  $('vectorLabel').hidden = !vector;
+  $('system').hidden = vector;
+  $('prompt').placeholder = t(vector ? '输入要转换成向量的文本…|Enter text to embed…' : $('prompt').dataset.placeholder);
+  if (vector) {
+    $('welcome').textContent = t('生成文本向量|Generate text embeddings');
+    $('intro').hidden = false;
+    $('intro').textContent = t('当前模型只转换本次输入，不使用对话历史。|This model embeds only your latest input.');
+  }
+  $('introPull').hidden = ready;
+  $('composer').hidden = !ready;
+  $('model').disabled = !!working;
+  $('system').classList.toggle('active',!!settings.system);
+  $('hint').hidden = empty;
+  $('quick').hidden = !empty || vector;
+  $('quick').replaceChildren();
+  if (empty) {
+    const choices = ready ? [
+      ['idea','头脑风暴|Brainstorm','帮我想出五个适合周末完成的创意项目。|Suggest five creative projects I could finish this weekend.'],
+      ['code','编写代码|Write code','用 Rust 写一个读取文本文件并统计词频的示例。|Write a Rust program to count word frequencies in a text file.'],
+      ['edit','润色文字|Improve writing','请帮我润色下面这段话。\n|Please improve this text.\n']
+    ] : ['qwen2.5:0.5b','smollm2:135m','llama3.2:1b'].map(name=>[null,name,name]);
+    for (const [symbol,title,sample] of choices) {
+      const button = el('button');
+      if(symbol) button.append(icon(symbol));
+      button.append(ready ? t(title) : title);
+      button.onclick = () => {
+        const field = $(ready ? 'prompt' : 'pullName');
+        if (field.disabled) return;
+        field.value = ready ? t(sample) : sample;
+        field.focus();
+        resize();
+      };
+      $('quick').append(button);
+    }
+  }
+  updateSend();
+}
+function resize() {
+  const field = $('prompt');
+  field.style.height = 'auto';
+  field.style.height = field.scrollHeight+'px';
+  updateSend();
+}
+function updateSend() {
+  const send = $('send');
+  send.disabled = !working && (!$('prompt').value.trim() || !selected);
+  send.replaceChildren(icon(working ? 'stop' : 'up'));
+  label(send,t(working ? '停止生成|Stop generating' : '发送|Send'));
+}
+$('prompt').oninput = resize;
+$('prompt').onkeydown = event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !narrow.matches) {
+    event.preventDefault();
+    if (!working) $('composer').requestSubmit();
+  }
+};
+function openChat(chat) {
+  if (working) working.abort();
+  working = null;
+  current = chat;
+  if (chat && models.some(m => m.name === chat.model)) selectModel(chat.model);
+  $('prompt').value = '';
+  if (narrow.matches) sidebar(false);
+  error();
+  renderHistory();
+  renderThread();
+  layout();
+  resize();
+  bottom();
+  if (!narrow.matches) $(selected ? 'prompt' : 'pullName').focus();
+}
+$('newChat').onclick = () => openChat(null);
+document.addEventListener('keydown',e => {
+  if (document.querySelector('dialog[open]')) return;
+  if (e.key === 'Escape' && narrow.matches) sidebar(false);
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+    e.preventDefault(); openChat(null);
+  }
+});
+function renderHistory() {
+  $('history').replaceChildren();
+  if (!historyList.length) $('history').append(el('p','muted',t('对话记录仅保存在当前浏览器。|Chat history stays in this browser.')));
+  for (const chat of historyList) {
+    const row = el('div','row'+(chat===current?' active':''));
+    const button = el('button','grow');
+    const title = chat.messages[0].content;
+    button.append(el('span','truncate grow',title));
+    button.title = title;
+    button.onclick = () => { if (chat !== current) openChat(chat); else if (narrow.matches) sidebar(false); };
+    row.append(button,action('trash',t('删除对话|Delete chat'),()=>{
+      if (!confirm(t('确定删除这条对话记录？|Delete this chat?'))) return;
+      historyList = historyList.filter(item => item !== chat);
+      write('history',historyList);
+      if (chat===current) openChat(null);
+      else renderHistory();
+    }));
+    $('history').append(row);
+  }
+}
+function copyButton(text) {
+  const button = action('copy',t('复制|Copy'),async ()=>{
+    try {
+      await navigator.clipboard.writeText(text);
+      button.replaceChildren(icon('check'));
+      setTimeout(()=>button.replaceChildren(icon('copy')),1600);
+    } catch { toast(t('无法访问剪贴板，请手动复制。|Clipboard unavailable. Select and copy the text.')); }
+  });
+  return button;
+}
+// Model output is always inserted as text. Never interpret returned HTML or links.
+function markdown(node, text) {
+  node.replaceChildren();
+  const blocks = text.split(/^```/m);
+  blocks.forEach((block,index) => {
+    if (!block) return;
+    if (index%2) {
+      const end = block.indexOf('\n');
+      const lang = end < 0 ? '' : block.slice(0,end).trim();
+      const source = block.slice(end+1).replace(/\n$/,'');
+      const card = el('div','code');
+      const head = el('div','row between muted');
+      head.append(el('span','truncate',lang),copyButton(source));
+      card.append(head,el('pre','',source));
+      node.append(card);
+    } else {
+      const p = el('p');
+      for (const part of block.trim().split(/(\x60[^\x60\n]+\x60|\*\*[^\n]+?\*\*)/g)) {
+        if (part.startsWith('`') && part.endsWith('`') && part.length>1) p.append(el('code','',part.slice(1,-1)));
+        else if (part.startsWith('**') && part.endsWith('**')) p.append(el('strong','',part.slice(2,-2)));
+        else p.append(part);
+      }
+      node.append(p);
+    }
+  });
+}
+function answerHead(name) {
+  const answer = el('section','message answer');
+  const head = el('div','row head');
+  head.append(icon('alpaca'),el('span','truncate',name));
+  answer.append(head);
+  $('thread').append(answer);
+  return answer;
+}
+function renderThread() {
+  $('thread').replaceChildren();
+  if (!current) return;
+  for (const [index,message] of current.messages.entries()) {
+    const last = index === current.messages.length-1;
+    if (message.role==='user') {
+      $('thread').append(el('div','message user',message.content));
+      if (last && !working && selected) {
+        const retry = el('button','muted',t('重新生成|Retry'));
+        retry.prepend(icon('refresh'));
+        retry.onclick = () => send(true);
+        $('thread').append(retry);
+      }
+    } else {
+      const answer = answerHead(message.model || current.model);
+      const body = el('div',message.vector ? 'vector' : '');
+      if (message.vector && message.dimensions) {
+        const dimensions = message.dimensions + t(' 维| dimensions');
+        markdown(body,dimensions+'\n```json\n'+message.content+'\n```');
+      } else markdown(body,message.content);
+      const tools = el('div','row muted tools');
+      tools.append(copyButton(message.content));
+      if (last && !working && selected) tools.append(action('refresh',t('重新生成|Regenerate'),()=>send(true)));
+      if (message.tokens) tools.append(el('span','',message.tokens+' tokens'));
+      answer.append(body,tools);
+    }
+  }
+}
+const bottom = () => $('messages').scrollTop = $('messages').scrollHeight;
+async function send(retry) {
+  const input = $('prompt').value.trim();
+  if (working || !selected || (!input && !retry)) return;
+  if (!current) current = {messages:[]};
+  const chat = current;
+  chat.model = selected;
+  if (retry) {
+    if (chat.messages.at(-1)?.role === 'assistant') chat.messages.pop();
+  } else {
+    chat.messages.push({role:'user',content:input});
+    $('prompt').value = '';
+    resize();
+  }
+  historyList = [chat,...historyList.filter(item=>item!==chat)];
+  write('history',historyList);
+  const controller = new AbortController();
+  working = controller;
+  error();
+  renderHistory();
+  layout();
+  renderThread();
+  const answer = answerHead(chat.model);
+  const body = el('p','muted',t('正在生成…|Generating…'));
+  answer.append(body);
+  bottom();
+  const inputText = chat.messages.at(-1).content;
+  let done = false, content = '', tokens = 0, follow = true, vector = false, dimensions = 0;
+  try {
+    await inspectKind(chat.model);
+    if (working !== controller) return;
+    vector = embedding(chat.model);
+    chat.messages.at(-1).vector = vector;
+    if (vector) {
+      const result = await api('embed',{model:chat.model,input:inputText,keep_alive:settings.keep_alive ?? '5m'},'POST',controller.signal);
+      const values = (await result.json()).embeddings?.[0];
+      if (!Array.isArray(values)) throw new Error(t('模型未返回向量。|Missing embedding.'));
+      dimensions = values.length;
+      content = JSON.stringify(values);
+      return;
+    }
+    const messages = chat.messages.filter(m=>!m.vector).map(({role,content})=>({role,content}));
+    if (settings.system) messages.unshift({role:'system',content:settings.system});
+    await stream('chat',{model:chat.model,messages,options:settings.options || {},keep_alive:settings.keep_alive ?? '5m'},part=>{
+      if (controller.signal.aborted) return;
+      const scroller = $('messages');
+      follow = scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<80;
+      if (part.message?.content) {
+        content += part.message.content;
+        body.className = '';
+        body.textContent = content;
+      }
+      if (follow) bottom();
+      if (part.done) { done = true; tokens = part.eval_count; }
+    },controller.signal);
+    if (!done) throw new Error(t('回复中断。|Response interrupted.'));
+    if (!content) throw new Error(t('模型未返回文字，请调整提示词或参数。|No text returned. Try another prompt or settings.'));
+  } catch(e) {
+    if (!controller.signal.aborted) error(e.message);
+  } finally {
+    if (working === controller) {
+      if (content) chat.messages.push({role:'assistant',content,model:chat.model,tokens,vector,dimensions});
+      write('history',historyList);
+      working = null;
+      layout();
+      renderThread();
+      if (follow) bottom();
+      if (!narrow.matches) $('prompt').focus();
+      refresh();
+    }
+  }
+}
+$('composer').onsubmit = e => {
+  e.preventDefault();
+  if (working) working.abort();
+  else send(false);
+};
+language();
+refresh();
+window.addEventListener('focus',()=>{if (!working && !pulling) refresh();});
+</script>
+</body>
+</html>

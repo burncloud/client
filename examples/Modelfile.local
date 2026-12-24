@@ -1,0 +1,6 @@
+# Put model.gguf next to this file or replace the path.
+FROM ./model.gguf
+SYSTEM """你是本地中文助手。回答要简洁。无法确认时说明原因。"""
+PARAMETER temperature 0.3
+PARAMETER num_ctx 4096
+PARAMETER num_predict 512

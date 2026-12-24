@@ -1,0 +1,173 @@
+{
+  "version": "0.2.0",
+  "date": "2026-12-24",
+  "binary_sha256": "cd381d51a83b90c5176a88538c0ac55d26f38ca22bc7ed893197493cad76cd50",
+  "environment": "Linux x86_64, CPU, single-host loopback QUIC",
+  "tests": {
+    "release": {
+      "unit": 33,
+      "p2p_including_benchmark": 6,
+      "service_including_real_models": 2
+    },
+    "no_default_features": {
+      "unit": 20,
+      "p2p": 5,
+      "service": 1,
+      "benchmark_ignored": 1
+    }
+  },
+  "real_transfers": {
+    "all-minilm": {
+      "weight": "sha256:797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662",
+      "size_bytes": 45949216,
+      "origin_bytes": 0,
+      "peer_bytes": [
+        25165824,
+        20783392
+      ],
+      "routes": [
+        "direct",
+        "direct"
+      ],
+      "verified": true
+    },
+    "smollm2:135m": {
+      "weight": "sha256:f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57",
+      "size_bytes": 270885952,
+      "origin_bytes": 0,
+      "peer_bytes": [
+        128279616,
+        142606336
+      ],
+      "routes": [
+        "direct",
+        "direct"
+      ],
+      "verified": true
+    }
+  },
+  "benchmark": {
+    "size_bytes": 33554560,
+    "per_sender_cap_bytes_s": 8388608,
+    "max_inflight": 2,
+    "runs": [
+      {
+        "round": 1,
+        "senders": 1,
+        "seconds": 5.436,
+        "MiB_per_second": 5.89,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 1,
+        "senders": 2,
+        "seconds": 3.695,
+        "MiB_per_second": 8.66,
+        "per_sender_bytes": [
+          16777344,
+          16777216
+        ]
+      },
+      {
+        "round": 2,
+        "senders": 2,
+        "seconds": 3.756,
+        "MiB_per_second": 8.52,
+        "per_sender_bytes": [
+          16777216,
+          16777344
+        ]
+      },
+      {
+        "round": 2,
+        "senders": 1,
+        "seconds": 7.068,
+        "MiB_per_second": 4.53,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 3,
+        "senders": 1,
+        "seconds": 5.293,
+        "MiB_per_second": 6.05,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 3,
+        "senders": 2,
+        "seconds": 3.624,
+        "MiB_per_second": 8.83,
+        "per_sender_bytes": [
+          16777344,
+          16777216
+        ]
+      }
+    ],
+    "runs_during_compilation": [
+      {
+        "round": 1,
+        "senders": 1,
+        "seconds": 4.864,
+        "MiB_per_second": 6.58,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 1,
+        "senders": 2,
+        "seconds": 2.957,
+        "MiB_per_second": 10.82,
+        "per_sender_bytes": [
+          16777216,
+          16777344
+        ]
+      },
+      {
+        "round": 2,
+        "senders": 2,
+        "seconds": 3.581,
+        "MiB_per_second": 8.94,
+        "per_sender_bytes": [
+          16777344,
+          16777216
+        ]
+      },
+      {
+        "round": 2,
+        "senders": 1,
+        "seconds": 4.712,
+        "MiB_per_second": 6.79,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 3,
+        "senders": 1,
+        "seconds": 5.117,
+        "MiB_per_second": 6.25,
+        "per_sender_bytes": [
+          33554560
+        ]
+      },
+      {
+        "round": 3,
+        "senders": 2,
+        "seconds": 5.026,
+        "MiB_per_second": 6.37,
+        "per_sender_bytes": [
+          16777216,
+          16777344
+        ]
+      }
+    ],
+    "median_speedup": 1.471
+  }
+}

@@ -1,0 +1,5 @@
+FROM smollm2:135m
+SYSTEM """Give concise answers. If a fact is uncertain, say so."""
+PARAMETER temperature 0.2
+PARAMETER num_ctx 2048
+PARAMETER num_predict 128
