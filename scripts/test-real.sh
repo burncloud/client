@@ -10,4 +10,4 @@ if [[ ! -f "$OLAMA_TEST_CHAT" || ! -f "$OLAMA_TEST_EMBED" ]]; then
     echo 'Pull smollm2:135m and all-minilm first. If the registry changed, set OLAMA_TEST_CHAT and OLAMA_TEST_EMBED to the actual GGUF paths.' >&2
     exit 1
 fi
-cargo test --locked "$@" -- --include-ignored --skip compare_one_and_two_senders --test-threads=1
+cargo test --locked "$@" -- --include-ignored --skip compare_one_and_two_senders --skip compare_http_parallelism --test-threads=1

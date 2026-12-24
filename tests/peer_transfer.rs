@@ -50,11 +50,15 @@ async fn damage(path: &Path, offset: usize) -> Result<()> {
 // A valid GGUF header and a single F32 tensor. The fixture spans
 // 4 MiB pieces with a short tail. Swapping or duplicating pieces changes the hash.
 fn weights(mib: u8) -> Bytes {
+    fixture(mib, MIB)
+}
+
+fn fixture(mib: u8, block: usize) -> Bytes {
     fn text(dst: &mut Vec<u8>, s: &str) {
         dst.extend((s.len() as u64).to_le_bytes());
         dst.extend(s.as_bytes());
     }
-    let mut v = Vec::with_capacity(mib as usize * MIB + 256);
+    let mut v = Vec::with_capacity(mib as usize * block + 256);
     v.extend(b"GGUF");
     v.extend(3u32.to_le_bytes());
     v.extend(1u64.to_le_bytes());
@@ -64,12 +68,12 @@ fn weights(mib: u8) -> Bytes {
     text(&mut v, "llama");
     text(&mut v, "test.weight");
     v.extend(1u32.to_le_bytes());
-    v.extend((u64::from(mib) * MIB as u64 / 4).to_le_bytes());
+    v.extend((u64::from(mib) * block as u64 / 4).to_le_bytes());
     v.extend(0u32.to_le_bytes());
     v.extend(0u64.to_le_bytes());
     v.resize(v.len().next_multiple_of(32), 0);
     for i in 1..=mib {
-        v.resize(v.len() + MIB, i);
+        v.resize(v.len() + block, i);
     }
     v.into()
 }
@@ -761,4 +765,130 @@ async fn mismatched_pins_do_not_publish_even_with_one_healthy_sender() -> Result
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn switching_to_peers_authenticates_only_complete_http_pieces() -> Result<()> {
+    let tmp = tempdir()?;
+    let data = weights(13);
+    let hash = digest(&data);
+    let seed = Daemon::start(&tmp.path().join("seed"), None, None).await?;
+    seed.install(&data, &hash).await?;
+    let ticket = seed.share().await?;
+    let client = Daemon::start(&tmp.path().join("dest"), None, None).await?;
+    let prefix = client.blob(&hash).with_extension("partial");
+    // Two full 4 MiB pieces (one damaged), then half of a third.
+    tokio::fs::write(&prefix, &data[..10 * MIB]).await?;
+    damage(&prefix, MIB).await?;
+    let fetch = json!({"model":"demo","stream":false,"tickets":[ticket]});
+    client.post("p2p/fetch", fetch).await?;
+    client.verify("demo", &hash).await?;
+    assert!(!prefix.exists());
+    let status = client.status().await?;
+    let stats = &status["last"];
+    assert_eq!(stats["reused_bytes"], 4 * MIB);
+    assert_eq!(stats["peer_bytes"], data.len() - 4 * MIB);
+    assert_eq!(stats["origin_bytes"], 0);
+    assert_eq!(stats["completed"], data.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn trusted_registry_cache_hit_does_not_start_a_peer_listener() -> Result<()> {
+    let tmp = tempdir()?;
+    let data = weights(5);
+    let hash = digest(&data);
+    let seed = Daemon::start(&tmp.path().join("seed"), None, None).await?;
+    seed.install(&data, &hash).await?;
+    let ticket = seed.share().await?;
+    seed.kill().await?;
+    let ranges = Arc::new(Ranges::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let app = registry(data.clone(), ranges.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = Daemon::start(&tmp.path().join("cached"), Some(&url), None).await?;
+    let stale = ["partial", "swarm.part", "swarm.map", "swarm.hashes"]
+        .map(|ext| client.blob(&hash).with_extension(ext));
+    for path in &stale {
+        tokio::fs::write(path, b"interrupted").await?;
+    }
+    client.install(&data, &hash).await?;
+    client
+        .post(
+            "pull",
+            json!({"model":"demo","stream":false,"tickets":[ticket]}),
+        )
+        .await?;
+    assert_eq!(client.verify("demo", &hash).await?["system"], ORIGIN_SYSTEM);
+    let status = client.status().await?;
+    assert_eq!(status["node_id"], "");
+    assert!(stale.iter().all(|path| !path.exists()));
+    assert_eq!(status["last"]["reused_bytes"], data.len());
+    assert_eq!(status["last"]["peer_bytes"], 0);
+    assert_eq!(ranges.hits.load(Ordering::Relaxed), 0);
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_gguf_import_is_pinned_and_never_replaces_a_model() -> Result<()> {
+    let root = tempdir()?;
+    let server = Daemon::start(root.path(), Some("off"), None).await?;
+    let payload = weights(9); // exceeds the JSON limit, stays streaming
+    let expected = digest(&payload);
+    let send = |data: Bytes, pin: &str| {
+        server
+            .client
+            .post(format!("{}/api/import", server.url))
+            .query(&[("model", "imported"), ("sha256", pin)])
+            .body(data)
+            .send()
+    };
+    let bad = Bytes::from_static(b"not a gguf");
+    assert!(
+        send(bad.clone(), &digest(&bad))
+            .await?
+            .status()
+            .is_client_error()
+    );
+    assert!(
+        send(payload.clone(), &"0".repeat(64))
+            .await?
+            .status()
+            .is_client_error()
+    );
+    let tags = || server.client.get(format!("{}/api/tags", server.url)).send();
+    let before = tags().await?.json::<Value>().await?;
+    assert_eq!(before["registry"], false);
+    assert_eq!(before["models"], json!([]));
+    let uploaded = send(payload, &expected[7..])
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(uploaded["digest"], expected);
+    // The server rejects a duplicate before reading its body. Keep this
+    // valid second GGUF within one write so an intentional early close
+    // cannot race the client's socket writer and hide the rejection reason.
+    let second = fixture(1, 256);
+    let rejected = send(second.clone(), &digest(&second)).await?;
+    assert!(rejected.status().is_client_error());
+    assert!(
+        rejected.json::<Value>().await?["error"]
+            .as_str()
+            .unwrap()
+            .contains("already exists")
+    );
+    let verified = server.post("verify", json!({"model":"imported"})).await?;
+    assert_eq!(verified["verified"], true);
+    assert_eq!(verified["digest"], expected);
+    let save = server
+        .client
+        .post(format!("{}/api/create", server.url))
+        .json(&json!({"from":"imported","model":"copy","expected_digest":digest(&second)}))
+        .send()
+        .await?;
+    assert_eq!(save.status(), StatusCode::CONFLICT);
+    server.kill().await
 }

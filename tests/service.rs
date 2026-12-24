@@ -169,6 +169,15 @@ async fn real_models() -> Result<()> {
         std::fs::write(s.root.path().join("Modelfile"), file)?;
         s.cli(&["create", name]).await?;
     }
+    // The manifest must still identify the exact weight verified by deploy.
+    let verified = s.post("/api/verify", json!({"model":"demo"})).await?;
+    assert_eq!(verified["verified"], true);
+    let bad = s.client.post(format!("{}/api/generate",s.url))
+        .json(&json!({"model":"demo","stream":false,"expected_digest":format!("sha256:{}", "0".repeat(64))}))
+        .send().await?;
+    assert_eq!(bad.status(), 409);
+    assert_eq!(bad.json::<Value>().await?["code"], "model_changed");
+    assert_eq!(s.models().await?["models"], json!([]));
     s.cli(&["cp", "demo", "alias"]).await?;
     s.cli(&["rm", "demo"]).await?;
     let exported = s.cli(&["show", "alias", "--modelfile"]).await?;

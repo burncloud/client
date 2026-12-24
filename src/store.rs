@@ -23,6 +23,9 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 
+mod direct;
+mod download;
+
 const DEFAULT_REGISTRY: &str = "https://registry.ollama.ai";
 const MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
 const CONFIG: &str = "application/vnd.docker.container.image.v1+json";
@@ -50,7 +53,9 @@ pub struct Store {
     root: PathBuf,
     pub(crate) writes: Arc<Mutex<()>>,
     pub network: crate::p2p::Network,
-    registry: Registry,
+    registry: Option<Registry>,
+    parallelism: usize,
+    range_jobs: Arc<tokio::sync::Semaphore>,
 }
 
 pub fn normalize(name: &str) -> Result<String> {
@@ -94,18 +99,22 @@ fn digest_hex(value: &str) -> Result<&str> {
 }
 
 impl Store {
+    pub fn registry_enabled(&self) -> bool {
+        self.registry.is_some()
+    }
+
     pub fn new(root: PathBuf) -> Result<Self> {
         std::fs::create_dir_all(root.join("blobs"))?;
         std::fs::create_dir_all(root.join("manifests"))?;
         let registry = env::var("OLAMA_REGISTRY").ok();
-        let token = registry
-            .as_ref()
-            .and_then(|_| env::var("OLAMA_REGISTRY_TOKEN").ok());
+        let registry = Registry::configured(registry.as_deref())?;
         Ok(Self {
             network: crate::p2p::Network::new(root.clone())?,
             root,
             writes: Arc::default(),
-            registry: Registry::new(registry.as_deref(), token)?,
+            registry,
+            parallelism: download::parallelism()?,
+            range_jobs: Arc::new(tokio::sync::Semaphore::new(4)),
         })
     }
 
@@ -261,9 +270,9 @@ impl Store {
         Ok(())
     }
 
-    /// POST /api/blobs/:digest. Data stays invisible until the digest matches.
-    pub async fn upload(&self, expected: &str, body: Body) -> Result<()> {
-        let path = self.path(expected)?;
+    // Stream uploads to a private same-filesystem file. No user supplied
+    // path is ever opened by the daemon.
+    async fn stage(&self, body: Body) -> Result<(NamedTempFile, String)> {
         let tmp = NamedTempFile::new_in(self.root.join("blobs"))?;
         let mut file = BufWriter::with_capacity(256 * 1024, File::from_std(tmp.reopen()?));
         let mut hasher = Sha256::new();
@@ -276,16 +285,64 @@ impl Store {
             hasher.update(&chunk);
             file.write_all(&chunk).await?;
         }
-        ensure!(
-            format!("sha256:{:x}", hasher.finalize()) == expected,
-            "digest mismatch"
-        );
         file.flush().await?;
         file.get_ref().sync_all().await?;
         drop(file);
+        Ok((tmp, format!("sha256:{:x}", hasher.finalize())))
+    }
+
+    /// POST /api/blobs/:digest. Data stays invisible until the digest matches.
+    pub async fn upload(&self, expected: &str, body: Body) -> Result<()> {
+        let path = self.path(expected)?;
+        let (tmp, digest) = self.stage(body).await?;
+        ensure!(digest == expected, "digest mismatch");
         let _guard = self.writes.lock().await;
         tmp.persist(path)?;
         Ok(())
+    }
+
+    pub async fn import(&self, name: &str, pin: Option<&str>, body: Body) -> Result<Value> {
+        let name = normalize(name)?;
+        self.check_destination(&name, false).await?;
+        let expected = pin
+            .map(|value| {
+                let digest = format!(
+                    "sha256:{}",
+                    value
+                        .strip_prefix("sha256:")
+                        .unwrap_or(value)
+                        .to_ascii_lowercase()
+                );
+                digest_hex(&digest)?;
+                Ok::<String, anyhow::Error>(digest)
+            })
+            .transpose()?;
+        let (tmp, digest) = self.stage(body).await?;
+        ensure!(
+            expected.is_none_or(|pin| pin == digest),
+            "GGUF SHA-256 mismatch"
+        );
+        let size = tmp.as_file().metadata()?.len();
+        let (tmp, (details, model_info)) = tokio::task::spawn_blocking(move || {
+            let info = inspect(tmp.path())?;
+            Ok::<_, anyhow::Error>((tmp, info))
+        })
+        .await?
+        .context("invalid GGUF model")?;
+        let _guard = self.writes.lock().await;
+        self.check_destination(&name, false).await?;
+        tmp.persist(self.path(&digest)?)?;
+        self.commit(Model {
+            name: name.clone(),
+            digest: digest.clone(),
+            size,
+            details,
+            model_info,
+            parameters: json!({}),
+            ..Model::default()
+        })
+        .await?;
+        Ok(json!({"status":"success","model":name,"digest":digest,"size":size}))
     }
 }
 
@@ -369,7 +426,7 @@ impl<R: std::io::Read> Gguf<R> {
     }
 }
 
-fn inspect(path: &Path) -> Result<(Value, Value)> {
+pub(crate) fn inspect(path: &Path) -> Result<(Value, Value)> {
     use std::io::{BufReader, Read};
     let file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
@@ -398,6 +455,13 @@ fn inspect(path: &Path) -> Result<(Value, Value)> {
             "invalid GGUF alignment type"
         );
         let value = input.value(ty)?;
+        // A checksum for a single file cannot authenticate adjacent shards
+        // that the native loader would discover automatically.
+        ensure!(
+            (key != "split.count" || value.as_u64() == Some(1))
+                && (key != "split.no" || value.as_u64() == Some(0)),
+            "split GGUF models are unsupported"
+        );
         let len = key.len() + value.as_str().map_or(16, str::len);
         budget = budget.checked_sub(len).context("excessive GGUF metadata")?;
         if !value.is_null() {
@@ -548,6 +612,14 @@ struct Image {
 }
 
 impl Registry {
+    fn configured(base: Option<&str>) -> Result<Option<Self>> {
+        if base == Some("off") {
+            return Ok(None);
+        }
+        let token = base.and_then(|_| env::var("OLAMA_REGISTRY_TOKEN").ok());
+        Self::new(base, token).map(Some)
+    }
+
     fn new(base: Option<&str>, token: Option<String>) -> Result<Self> {
         let url = Url::parse(base.unwrap_or(DEFAULT_REGISTRY))?;
         ensure!(
@@ -563,11 +635,12 @@ impl Registry {
             .read_timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
+        let private = base.is_some() && url.host_str() != Some("registry.ollama.ai");
         Ok(Self {
             client,
             base: url,
-            token,
-            allow_push: base.is_some(),
+            token: token.filter(|_| private),
+            allow_push: private,
         })
     }
 
@@ -600,11 +673,11 @@ impl Registry {
     async fn get_range(&self, endpoint: &str, offset: u64, end: Option<u64>) -> Result<Response> {
         let mut url = Url::parse(endpoint)?;
         for _ in 0..=5 {
-            let mut req = self.request(Method::GET, &url);
+            let mut req = self
+                .request(Method::GET, &url)
+                .header(header::ACCEPT_ENCODING, "identity");
             if let Some(last) = end {
-                req = req
-                    .header(header::RANGE, format!("bytes={offset}-{last}"))
-                    .header(header::ACCEPT_ENCODING, "identity");
+                req = req.header(header::RANGE, format!("bytes={offset}-{last}"));
             } else if offset > 0 {
                 req = req.header(header::RANGE, format!("bytes={offset}-"));
             }
@@ -623,7 +696,9 @@ impl Registry {
                 .context("redirect without Location")?;
             url = url.join(target.to_str()?)?;
             ensure!(
-                url.scheme() == "https" || url.origin() == self.base.origin(),
+                url.username().is_empty()
+                    && url.password().is_none()
+                    && (url.scheme() == "https" || url.origin() == self.base.origin()),
                 "insecure registry redirect"
             );
         }
@@ -662,46 +737,28 @@ impl Registry {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Origin {
-    registry: Registry,
+    source: Source,
     url: String,
     size: u64,
 }
-impl Origin {
-    pub(crate) async fn range(&self, offset: u64, n: usize) -> Result<Vec<u8>> {
-        let last = offset
-            .checked_add(n as u64)
-            .and_then(|x| x.checked_sub(1))
-            .context("bad range")?;
-        ensure!(last < self.size, "range past end");
-        let mut r = self
-            .registry
-            .get_range(&self.url, offset, Some(last))
-            .await?;
-        ensure!(
-            r.status() == StatusCode::PARTIAL_CONTENT,
-            "registry does not support ranged reads"
-        );
-        let expected = format!("bytes {offset}-{last}/{}", self.size);
-        ensure!(
-            r.headers()
-                .get(header::CONTENT_RANGE)
-                .is_some_and(|v| v == expected.as_str()),
-            "registry returned the wrong range"
-        );
-        let mut buf = Vec::with_capacity(n);
-        while let Some(chunk) = r.chunk().await.map_err(reqwest::Error::without_url)? {
-            ensure!(chunk.len() <= n - buf.len(), "registry range too large");
-            buf.extend_from_slice(&chunk);
-        }
-        ensure!(buf.len() == n, "incomplete registry range");
-        Ok(buf)
-    }
+
+#[derive(Clone)]
+enum Source {
+    Registry(Registry),
+    Direct(Client),
 }
 
-fn progress(layer: &Layer, completed: u64) -> Value {
-    json!({"status":format!("pulling {}",&layer.digest[7..19]),"digest":layer.digest,
-           "total":layer.size,"completed":completed})
+impl Origin {
+    async fn get(&self, offset: u64, end: Option<u64>) -> Result<Response> {
+        match &self.source {
+            Source::Registry(r) => r.get_range(&self.url, offset, end).await,
+            Source::Direct(client) => {
+                direct::request(client, &self.url, Method::GET, offset, end).await
+            }
+        }
+    }
 }
 
 pub(crate) async fn hash_file(file: &mut File) -> Result<Sha256> {
@@ -717,96 +774,10 @@ pub(crate) async fn hash_file(file: &mut File) -> Result<Sha256> {
 }
 
 impl Store {
-    async fn download(&self, repo: &str, layer: &Layer, tx: &Sender<Value>) -> Result<()> {
-        let path = self.path(&layer.digest)?;
-        if let Ok(mut file) = File::open(&path).await
-            && file.metadata().await?.len() == layer.size
-            && format!("sha256:{:x}", hash_file(&mut file).await?.finalize()) == layer.digest
-        {
-            tx.send(progress(layer, layer.size)).await?;
-            return Ok(());
-        }
-        let part = path.with_extension("partial");
-        let raw = std::fs::OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(&part)?;
-        raw.try_lock()
-            .context("another download is already writing this layer")?;
-        let mut file = File::from_std(raw);
-        let mut done = file.metadata().await?.len();
-        if done > layer.size {
-            file.set_len(0).await?;
-            done = 0;
-        }
-        let mut hash = hash_file(&mut file).await?;
-        if done < layer.size {
-            let mut response = self
-                .registry
-                .get(&format!("{repo}/blobs/{}", layer.digest), done)
-                .await?;
-            if response.status() == StatusCode::PARTIAL_CONTENT {
-                let range = response
-                    .headers()
-                    .get(header::CONTENT_RANGE)
-                    .context("missing Content-Range")?
-                    .to_str()?;
-                ensure!(
-                    range.starts_with(&format!("bytes {done}-")),
-                    "incorrect registry resume offset"
-                );
-            } else {
-                ensure!(
-                    response.status() == StatusCode::OK,
-                    "unexpected registry response"
-                );
-                // A registry may ignore Range and return an entire blob.
-                file.set_len(0).await?;
-                done = 0;
-                hash = Sha256::new();
-            }
-            tx.send(progress(layer, done)).await?;
-            let mut last = done;
-            let mut writer = BufWriter::with_capacity(1024 * 1024, &mut file);
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(reqwest::Error::without_url)?
-            {
-                ensure!(
-                    chunk.len() as u64 <= layer.size - done,
-                    "registry blob exceeds declared size"
-                );
-                hash.update(&chunk);
-                writer.write_all(&chunk).await?;
-                done += chunk.len() as u64;
-                if done - last >= 4 * 1024 * 1024 {
-                    tx.send(progress(layer, done)).await?;
-                    last = done;
-                }
-            }
-            writer.flush().await?;
-        }
-        ensure!(
-            done == layer.size,
-            "incomplete download, run pull again to resume"
-        );
-        tx.send(progress(layer, done)).await?;
-        tx.send(json!({"status":"verifying sha256 digest"})).await?;
-        if format!("sha256:{:x}", hash.finalize()) != layer.digest {
-            file.set_len(0).await?;
-            bail!("registry model checksum mismatch");
-        }
-        file.sync_all().await?;
-        let _guard = self.writes.lock().await;
-        fs::rename(part, path).await?;
-        Ok(())
-    }
-
     #[cfg(test)]
     pub async fn pull(&self, name: &str, progress: Sender<Value>) -> Result<()> {
-        self.pull_with(name, progress, true, &Value::Null).await
+        self.pull_with(name, progress, true, &Value::Null, false)
+            .await
     }
     pub async fn pull_with(
         &self,
@@ -814,11 +785,16 @@ impl Store {
         progress: Sender<Value>,
         p2p: bool,
         tickets: &Value,
+        if_missing: bool,
     ) -> Result<()> {
-        let (repo, tag) = self.registry.repository(name)?;
+        let registry = self.registry.as_ref().context(
+            "registry disabled by OLAMA_REGISTRY=off; use a GGUF URL with SHA-256, a local GGUF or a peer ticket"
+        )?;
+        let canonical = normalize(name)?;
+        self.check_destination(&canonical, !if_missing).await?;
+        let (repo, tag) = registry.repository(&canonical)?;
         progress.send(json!({"status":"pulling manifest"})).await?;
-        let bytes = self
-            .registry
+        let bytes = registry
             .metadata(&format!("{repo}/manifests/{tag}"), 1024 * 1024)
             .await?;
         let image: Image = serde_json::from_slice(&bytes)?;
@@ -852,12 +828,12 @@ impl Store {
         }
         let weights = weights.context("manifest contains no GGUF model")?;
         let mut model = Model {
-            name: normalize(name)?,
+            name: canonical,
             digest: weights.digest.clone(),
             ..Model::default()
         };
         let mut metadata = stream::iter(extra)
-            .map(|layer| self.registry.layer(&repo, layer))
+            .map(|layer| registry.layer(&repo, layer))
             .buffered(4);
         while let Some((ty, data)) = metadata.try_next().await? {
             match ty.as_str() {
@@ -890,25 +866,25 @@ impl Store {
         }
         model.size = weights.size;
         let origin = Origin {
-            registry: self.registry.clone(),
+            source: Source::Registry(registry.clone()),
             url: format!("{repo}/blobs/{}", weights.digest),
             size: weights.size,
         };
         if !p2p
             || !self
                 .network
-                .hybrid(self, &model, origin, tickets, &progress)
+                .hybrid(self, &model, origin.clone(), tickets, &progress)
                 .await?
         {
             let _lock = self.transfer_lock(&weights.digest)?;
-            self.download(&repo, &weights, &progress).await?;
+            self.download(&origin, &weights, &progress).await?;
             let path = self.path(&weights.digest)?;
             for ext in ["swarm.part", "swarm.map", "swarm.hashes"] {
                 let _ = fs::remove_file(path.with_extension(ext)).await;
             }
         }
         progress.send(json!({"status":"writing manifest"})).await?;
-        self.put(model).await?;
+        self.put_checked(model, !if_missing).await?;
         progress.send(json!({"status":"success"})).await?;
         Ok(())
     }
@@ -976,7 +952,10 @@ impl Registry {
 impl Store {
     /// Push only to a registry explicitly configured by the server operator.
     pub async fn push(&self, name: &str, progress: Sender<Value>) -> Result<()> {
-        let registry = &self.registry;
+        let registry = self
+            .registry
+            .as_ref()
+            .context("push disabled by OLAMA_REGISTRY=off")?;
         ensure!(
             registry.allow_push,
             "push disabled: configure OLAMA_REGISTRY on the server"
@@ -1209,6 +1188,30 @@ mod tests {
     }
 
     #[test]
+    fn rejects_shards_before_native_loader_discovers_other_files() -> Result<()> {
+        let dir = tempdir()?;
+        let path = dir.path().join("model.gguf");
+        for (name, value) in [("split.count", 2u16), ("split.no", 1)] {
+            let mut gguf = test_gguf();
+            gguf[16..24].copy_from_slice(&4u64.to_le_bytes());
+            let mut extra = (name.len() as u64).to_le_bytes().to_vec();
+            extra.extend(name.as_bytes());
+            extra.extend(2u32.to_le_bytes());
+            extra.extend(value.to_le_bytes());
+            gguf.splice(24..24, extra);
+            gguf.extend([0u8; 32]);
+            std::fs::write(&path, gguf)?;
+            assert!(
+                inspect(&path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("split GGUF")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn invalid_or_truncated_gguf_is_rejected() -> Result<()> {
         let dir = tempdir()?;
         let path = dir.path().join("model.gguf");
@@ -1295,7 +1298,7 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let temp = tempdir()?;
         let mut store = Store::new(temp.path().into())?;
-        store.registry = Registry::new(Some(&url), None)?;
+        store.registry = Some(Registry::new(Some(&url), None)?);
         let bytes = test_gguf();
         let key = digest(&bytes);
         store.upload(&key, Body::from(bytes.clone())).await?;

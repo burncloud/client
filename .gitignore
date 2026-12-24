@@ -9,3 +9,4 @@
 *.swarm.*
 *.transfer.lock
 identity.key
+/dist

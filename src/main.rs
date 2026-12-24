@@ -5,6 +5,8 @@ mod cli;
 #[cfg(feature = "inference")]
 mod compat;
 #[cfg(feature = "inference")]
+mod direct;
+#[cfg(feature = "inference")]
 mod engine;
 mod modelfile;
 mod options;
@@ -17,14 +19,13 @@ mod store;
 #[cfg(feature = "inference")]
 mod tools;
 mod transport;
+mod verification;
 
 use anyhow::{Context, Result, ensure};
 use std::{env, path::PathBuf};
 
 fn base_url() -> String {
-    let mut host = env::var("OLAMA_HOST")
-        .or_else(|_| env::var("OLLAMA_HOST"))
-        .unwrap_or_else(|_| "127.0.0.1:11434".into());
+    let mut host = env::var("OLAMA_HOST").unwrap_or_else(|_| "127.0.0.1:11434".into());
     if !host.contains("://") {
         host = format!("http://{host}");
     }

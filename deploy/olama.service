@@ -1,0 +1,18 @@
+[Unit]
+Description=Olama local model service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+ExecStart=%h/.local/lib/olama/olama serve
+EnvironmentFile=%h/.config/olama/service.env
+UMask=0077
+NoNewPrivileges=true
+KillSignal=SIGINT
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,31 +1,54 @@
-# Olama 0.2.0
+# Olama 0.3.0
 
-Olama 是一个独立的本地模型服务。命令行和 HTTP 服务使用 Rust 编写，推理通过 `llama-cpp-2` 直接调用 llama.cpp。浏览器界面使用内嵌的 HTML、CSS 和 JavaScript。运行时无需 Ollama、Node.js 或 Python。
+Olama 是独立的 Rust 本地模型运行时。它实现 Ollama 常用命令和部分 HTTP 接口，可以直接从单文件 GGUF 生成文本和向量。无需安装、启动或调用 Ollama。
 
-项目以 Ollama 常用本地工作流为兼容目标。当前可运行单文件 GGUF 文本和向量模型，兼容范围见下表。软件包不含模型权重。
-
-**0.2 新增多源下载**。可从多个已授权节点直接接收模型，也可让模型仓库与节点同时供给分片。浏览器侧栏提供「P2P 传输」。默认不共享任何模型。详细配置见 [多源下载、授权与故障恢复](docs/p2p.md)。
+Rust 负责下载、模型库、校验、模板、推理队列、模型驻留与卸载、命令行和 HTTP 服务。计算层通过 `llama-cpp-2` 在进程内调用 C/C++ 的 llama.cpp。网页使用内嵌的 HTML、CSS 和 JavaScript。程序运行无需 Node.js 或 Python。软件包不含权重。
 
 ## 1. 开始使用
 
-Linux x86_64 CPU 预编译包使用 AVX2、FMA、F16C 和 BMI2 指令。需要 glibc 2.38 或更新版本，以及提供 GLIBCXX_3.4.29 的 libstdc++。不符合这些条件时请从源码构建。解压后在可执行文件所在目录运行以下命令。
+下列命令在解压后的 Linux x86_64 程序目录执行。从源码构建时可在 `target/release` 目录执行。预编译程序依赖构建主机选择的 CPU 指令集和动态库，使用前请核对 `ldd ./olama` 及目标 CPU。环境不匹配时请在目标平台构建。
+
+### 直接推理
+
+用可信的 GGUF 路径替换示例文件名。此模式不启动服务，不访问仓库和 P2P，也不把文件复制到模型库。可加 `--sha256` 指定从可信渠道取得的摘要。
 
 ```sh
-./olama serve
+./olama infer ./chat.gguf "What is the capital of France?" --num-predict 32
+./olama infer ./embedding.gguf "hello world" --embed --json
 ```
 
-保持这个终端运行。浏览器打开 [http://127.0.0.1:11434/ui](http://127.0.0.1:11434/ui)。也可以在同一目录打开另一个终端。
+### 离线部署和复用
+
+在第一个终端运行自己的 Rust 服务。以下设置禁用模型仓库与 P2P。
 
 ```sh
-./olama run smollm2:135m "What is the capital of France?"
-./olama list
+OLAMA_REGISTRY=off OLAMA_P2P=off ./olama serve
+```
+
+在第二个终端执行以下命令。也可以在 [网页](http://127.0.0.1:11434/ui) 选择「导入本地 GGUF」，勾选「导入后预加载」。
+
+```sh
+./olama deploy demo --file ./chat.gguf --offline --keep-alive 30m --json
+./olama run demo "What is the capital of France?"
 ./olama ps
-./olama stop smollm2:135m
+./olama stop demo
+./olama deploy demo --offline --verify-only --json
 ```
 
-第一次运行会按需下载模型。SmolLM2 135M 约 271 MB，适合快速验证流程。需要中文对话时，可另行尝试 `./olama run qwen2.5:0.5b`。当前验证只覆盖了该模型的对话模板。
+`deploy` 首先校验已安装的权重。指定本地文件时，只有同名同摘要才会复用，保留原模型的模板和参数。预加载后核对驻留名称及摘要，成功返回 `ready`。仅校验返回 `verified`。文件损坏会报错，需检查并修复权重。只有确实没有模型清单，且允许下载时才拉取。也可用 `./olama run demo --file ./chat.gguf "Hello"` 或 `./olama embed vector --file ./embedding.gguf "hello"` 一次完成导入和推理。
 
-已有服务占用 11434 时，请在**两个终端**都先执行 `export OLAMA_HOST=127.0.0.1:11435`，再启动 Olama。浏览器访问相同端口下的 `/ui`。请先确认客户端所指的服务器再执行删除、复制或上传命令。
+若 11434 已占用，在两个终端都先设置 `export OLAMA_HOST=127.0.0.1:11435`，网页同步切换端口。0.3 客户端忽略 `OLLAMA_HOST`，发送管理、文件和推理请求之前会检查 `/api/runtime`。旧版服务需同步升级。这项检查用于识别误连，不能替代身份认证。
+
+### 从网络安装
+
+服务可在 `OLAMA_REGISTRY=off` 下直接下载指定文件。HTTPS 下载必须提供可信 SHA-256。不要将敏感的签名 URL 写入命令历史或公开日志。直接 URL 和节点凭证两种方式只安装单文件权重。使用 P2P 时须在启动服务时启用节点功能，默认值为 `direct`。
+
+```sh
+./olama deploy demo-url --url "$GGUF_URL" --sha256 "$GGUF_SHA256" --json
+./olama deploy demo-peer --peers-only --peer - < model.ticket
+```
+
+如果需要按名称自动下载，请用默认设置运行 `./olama serve`，然后执行 `./olama run smollm2:135m "Hello"`。按名称拉取默认使用 `registry.ollama.ai` 的 Registry V2 文件接口，也可以指定自有仓库。只有权重和模型设置从仓库获取，推理由本机完成。参见 [多源下载和断点续传](docs/p2p.md) 及 [可选的 Linux 服务安装和回滚](docs/deployment.md)。
 
 ## 2. 从源码构建
 
@@ -47,6 +70,8 @@ cargo build --locked --release
 只部署存储和传输节点时，可用 `cargo build --release --locked --no-default-features` 跳过 llama.cpp。该程序支持导入、拉取、分享和接收，无法生成文本或向量。两个构建方式输出同名可执行文件，需并存时请指定不同的 `--target-dir`。
 
 ## 3. 操作示例
+
+以下按名称下载的示例假设启动服务时启用了仓库。
 
 ```sh
 olama pull smollm2:135m
@@ -110,9 +135,10 @@ curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/js
 
 | 用途 | 路由 | 当前范围 |
 | --- | --- | --- |
-| 服务状态 | GET /、/api/version、/api/tags、/api/ps | 版本、已安装和驻留模型 |
+| 服务状态 | GET /、/api/runtime、/api/version、/api/tags、/api/ps | 运行时标识、版本、已安装和驻留模型 |
 | 文本 | POST /api/chat、/api/generate | 多轮消息、流式输出、raw、停止词、JSON 和部分 JSON Schema、计时、预热与卸载 |
 | 向量 | POST /api/embed、/api/embeddings | 单条或批量文本、截断、归一化、可选维度 |
+| 本地部署 | POST /api/import?model=名称&sha256=摘要、/api/verify | 前者上传 GGUF 原始字节，摘要可选，拒绝重名。后者传入 JSON 的 model 字段，返回 SHA-256 和大小 |
 | 模型管理 | POST /api/show、/api/create、/api/copy、/api/pull、/api/push，DELETE /api/delete | 单权重模型、别名、断点续传、文件校验、私有仓库推送 |
 | P2P | GET /api/p2p 及 POST /api/p2p/{share,unshare,add,remove,fetch} | 授权分享、节点管理、权重传输与进度。详见 [接口说明](docs/p2p.md) |
 | 二进制文件 | HEAD 或 POST /api/blobs/{digest} | 查询、上传并校验 SHA-256 |
@@ -125,9 +151,10 @@ curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/js
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| OLAMA_HOST | 127.0.0.1:11434 | 未设置时也读取 OLLAMA_HOST。服务仅监听本机回环地址 |
+| OLAMA_HOST | 127.0.0.1:11434 | 只读取 OLAMA_HOST。服务仅监听本机回环地址 |
 | OLAMA_MODELS | ~/.olama/models | 独立的 manifests 和 blobs 存储目录。不要指向现有 Ollama 模型目录 |
-| OLAMA_REGISTRY | https://registry.ollama.ai | 默认拉取公共模型。仅显式配置后才允许推送，目标须支持 Registry V2 单次上传 |
+| OLAMA_REGISTRY | https://registry.ollama.ai | 设为 off 关闭仓库。仅显式配置仓库后才允许推送，目标须支持 Registry V2 单次上传 |
+| OLAMA_REGISTRY_PARALLELISM | 4 | 1–8 路 HTTP 分片下载。适用于直接 URL 和常规仓库拉取 |
 | OLAMA_REGISTRY_TOKEN | 未设置 | 仅对显式配置的同源仓库发送 Bearer 令牌。远程仓库请使用 HTTPS |
 | OLAMA_MAX_LOADED_MODELS | 1 | 可设 1–32。按最近使用顺序淘汰，权重相同的别名共享同一个槽 |
 | OLAMA_MAX_QUEUE | 16 | 可设 1–256。推理串行执行，队列满时返回 503 |
@@ -151,11 +178,18 @@ cargo test --no-default-features --locked
 cargo doc --locked --no-deps
 ```
 
-真实权重测试会启动隔离服务，用临时目录导入模型。先下载 `smollm2:135m` 和 `all-minilm`。再运行 `bash scripts/test-real.sh --release`。如果仓库更新了摘要，设置 `OLAMA_TEST_CHAT` 和 `OLAMA_TEST_EMBED` 指向对应 GGUF 文件。
+真实权重测试使用独立进程和临时目录。设置 `OLAMA_TEST_CHAT` 和 `OLAMA_TEST_EMBED` 指向 SmolLM2 135M 及 all-minilm GGUF，运行 `bash scripts/test-real.sh --release`。如果本机已有参考权重，也可直接使用脚本按摘要查找。
+
+测试无仓库分发时，只需要设置 `OLAMA_TEST_EMBED`，并安装 Python 3.11+ 和 OpenSSL。下面的脚本启动临时 HTTPS 源和三个独立进程。下载端必须从两个 QUIC 节点收到完整权重，再在源站和发送端都停止后生成向量。临时证书只供子进程使用。
+
+```sh
+python3 scripts/test-distribution.py target/release/olama
+```
 
 性能对照单独执行。测试启动隔离进程，依次比较单个和两个限速节点，各测三次，并核对摘要与字节数。
 
 ```sh
+cargo test --release --locked compare_http_parallelism -- --ignored --nocapture
 cargo test --release --locked --test peer_transfer compare_one_and_two_senders -- --ignored --nocapture
 ```
 

@@ -106,6 +106,22 @@ p code{background:var(--hover);padding:2px 5px;border-radius:4px;font-size:.91em
 #quick button{font-size:13px;color:var(--sub);border-radius:22px;border:1px solid var(--line);padding:7px 13px}
 #quick .icon{width:15px;height:15px}
 #introPull{max-width:610px;margin:auto}
+#openImport,#chooseImport{width:100%;text-align:left;justify-content:flex-start;gap:13px;border:1px dashed var(--focus);border-radius:16px;white-space:normal;padding:15px;background:var(--side)}
+#openImport{margin-bottom:14px}
+#openImport strong,#chooseImport strong{display:block;font-weight:600;font-size:15px}
+#openImport .muted,#chooseImport .muted{display:block;margin-top:2px}
+#openImport:hover:not(:disabled),#chooseImport:hover:not(:disabled),#openImport.over,#chooseImport.over{background:var(--hover);border-color:var(--text)}
+.fileIcon{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--bg);box-shadow:var(--shadow)}
+.fileIcon .icon{width:21px;height:21px}
+#importForm .field{font-size:13px;font-weight:550;display:block;margin-top:16px}
+#importForm .field input{font-size:15px;font-weight:400;display:block;width:100%;margin-top:5px}
+#importForm input[type=checkbox]{accent-color:var(--text)}
+#importForm footer{flex-wrap:wrap;gap:12px}
+#importForm footer button{margin-left:auto}
+#importForm .notes{margin-top:14px}
+#importDialog header{margin-bottom:14px}
+#importStatus:not(:empty){margin-top:14px;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#importBar{display:block;margin-top:7px}
 #pullForm{padding:9px 10px;border-radius:18px}
 #pullProgress{margin:12px 3px;font-size:13px;overflow-wrap:anywhere}
 #pullOptions{margin:8px 3px 0;flex-wrap:wrap;gap:4px}
@@ -128,6 +144,11 @@ dialog footer{margin-top:20px}
 .modelRow .details{margin-top:2px;font-size:12px}
 .modelRow .square{width:32px}
 .badge{color:var(--online);margin-left:6px}
+#deployStatus:not(:empty){margin:0 0 12px;padding:10px 12px;border-radius:10px;background:var(--side);font-size:13px;overflow-wrap:anywhere}
+#deployStatus.ready{color:var(--online)}
+#manager .modelRow>button:first-child{text-align:left;justify-content:flex-start;padding:7px 4px}
+#manager button.load{font-size:13px;font-weight:500;padding:6px 10px;gap:5px;border:1px solid var(--line)}
+#manager button.load .icon{width:15px;height:15px}
 #peerManager{overflow-wrap:anywhere}
 #peerManager header{margin-bottom:10px}
 #peerManager h3{font-size:14px;margin:0 0 8px}
@@ -175,9 +196,15 @@ dialog footer{margin-top:20px}
   #thread.width{width:calc(100% - 34px)}
   #bottom{padding-bottom:max(10px,env(safe-area-inset-bottom))}
   #workspace.empty #bottom{padding-bottom:8vh}
-  #pullName{font-size:16px}
+  #pullName,#importForm .field input{font-size:16px}
+  #openImport,#chooseImport{gap:10px;padding:12px}
+  .fileIcon{height:34px;width:34px}
   #pullForm{padding:8px;gap:2px}
   #pullForm .icon{display:none}
+  #manager .modelRow{flex-wrap:wrap;justify-content:flex-end}
+  #manager .modelRow>button:first-child{flex:1 0 100%;padding:2px 0}
+  #manager button.load{margin-right:auto}
+  #manager .modelRow .square{width:38px}
   dialog{padding:16px}
   #peerManager .group button{padding:8px 4px;font-size:12px}
   #peerManager input,#peerManager textarea{font-size:16px}
@@ -234,6 +261,12 @@ dialog footer{margin-top:20px}
    <div id="alert" class="warn" role="alert" hidden></div>
    <div id="introPull" hidden>
     <div id="pullPanel">
+     <button type="button" id="openImport" aria-haspopup="dialog" aria-controls="importDialog">
+      <span class="fileIcon" data-icon="upload"></span>
+      <span class="grow"><strong data-t="导入本地 GGUF|Import local GGUF"></strong>
+       <span class="muted" data-t="选择或拖入文件，无需连接模型仓库|Choose or drop a file. No registry needed."></span></span>
+      <span data-icon="right"></span>
+     </button>
      <form class="row" id="pullForm">
       <input class="grow" id="pullName" required autocomplete="off" spellcheck="false" data-label="模型名称|Model name" data-placeholder="模型名称，例如 qwen2.5|Model name, e.g. qwen2.5">
       <button type="button" id="cancelPull" class="primary" hidden data-icon="stop"><span data-t="停止下载|Cancel"></span></button>
@@ -241,6 +274,7 @@ dialog footer{margin-top:20px}
      </form>
      <div class="row between muted" id="pullOptions">
       <label class="row"><input type="checkbox" id="registryOnly"><span data-t="仅从仓库下载|Registry only"></span></label>
+      <label class="row" id="warmOption"><input type="checkbox" id="warmAfterPull"><span data-t="下载后预加载|Preload after download"></span></label>
       <button id="peerReceive" data-icon="network" data-label="使用 P2P 凭证|Use P2P tickets"><span data-t="使用 P2P 凭证|Use P2P tickets"></span></button>
      </div>
      <div id="pullProgress" hidden aria-live="polite">
@@ -268,9 +302,38 @@ dialog footer{margin-top:20px}
   <span data-t="已安装|Installed"></span>
   <button id="refresh" class="square muted" data-icon="refresh" data-label="刷新|Refresh"></button>
  </div>
+ <div id="deployStatus" role="status" aria-live="polite"></div>
  <div id="installed"></div>
  <div class="warn" id="managementError" role="alert"></div>
 </dialog>
+<dialog id="importDialog" aria-labelledby="importTitle">
+ <header class="row between">
+  <h2 id="importTitle" data-t="导入本地 GGUF|Import local GGUF"></h2>
+  <button id="closeImport" class="square close" data-icon="close" data-label="关闭|Close"></button>
+ </header>
+ <form id="importForm">
+  <input id="importFile" type="file" accept=".gguf" hidden data-label="选择 GGUF 文件|Select GGUF file">
+  <button type="button" id="chooseImport" autofocus>
+   <span class="fileIcon" data-icon="upload"></span>
+   <span class="grow"><strong id="importFilename" class="truncate"></strong><span id="importFileInfo" class="muted"></span></span>
+  </button>
+  <label class="field"><span data-t="本地模型名称|Local model name"></span>
+   <input id="importName" required spellcheck="false" autocapitalize="off" autocomplete="off" data-placeholder="例如 my-model:latest|e.g. my-model:latest">
+  </label>
+  <label class="field"><span data-t="预期 SHA-256（可选）|Expected SHA-256 (optional)"></span>
+   <input id="importSha" spellcheck="false" autocapitalize="off" autocomplete="off" data-placeholder="64 位十六进制摘要|64 hexadecimal characters">
+  </label>
+  <p class="muted notes" data-t="请只导入可信文件。文件会复制到本机模型库，不会自动共享。|Only import trusted files. We copy them to your local model store without sharing them."></p>
+  <div id="importStatus" class="muted" role="status" aria-live="polite"></div>
+  <progress id="importBar" hidden data-label="导入进度|Import progress"></progress>
+  <footer class="row">
+   <label class="row" id="warmImportOption"><input type="checkbox" id="warmAfterImport"><span data-t="导入后预加载|Preload after import"></span></label>
+   <button id="startImport" class="primary" data-icon="upload" disabled><span data-t="导入模型|Import model"></span></button>
+   <button type="button" id="cancelImport" class="primary" hidden data-icon="stop"><span data-t="取消导入|Cancel import"></span></button>
+  </footer>
+ </form>
+</dialog>
+
 <dialog id="peerManager" aria-labelledby="peerTitle">
  <header class="row between">
   <h2 id="peerTitle" class="grow" data-t="P2P 传输|P2P transfers"></h2>
@@ -357,6 +420,8 @@ const el = (tag, cls, text) => {
   return node;
 };
 const paths = {
+  upload:'M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5', right:'M9 5l7 7-7 7',
+  play:'M7 4l12 8-12 8z',
   network:'M4 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6M20 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5.5 15.4 10.5 7.6M13.5 7.6 18.5 15.4M7 18h10',
   panel:'M3 4h18v16H3zM9 4v16', edit:'M12 4H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-7M20 2l2 2-12 12-3 1 1-3z',
   sliders:'M3 7h5m4 0h9M3 17h9m4 0h5M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
@@ -412,7 +477,7 @@ function write(key, value) {
 let english = read('english',false), dark = read('dark',matchMedia('(prefers-color-scheme: dark)').matches);
 let historyList = read('history',[]), settings = read('settings',{}), selected = read('model','');
 let current = null, models = [], running = [], connected = null, working = null, pulling = null;
-let toastTimer, refreshId = 0;
+let toastTimer, refreshId = 0, deploying = false, inference = true, registry = true;
 const t = pair => pair.split('|')[english ? 1 : 0];
 function toast(text) {
   $('toast').textContent = text;
@@ -517,6 +582,11 @@ async function refresh() {
     const [all,active] = await Promise.all([api('tags').then(r=>r.json()),api('ps').then(r=>r.json())]);
     if (id !== refreshId) return;
     models = all.models || [];
+    inference = all.inference !== false;
+    registry = all.registry !== false;
+    $('pullForm').hidden = $('registryOnly').parentElement.hidden = !registry;
+    $('warmOption').hidden = !inference || !registry;
+    $('warmImportOption').hidden = !inference;
     running = active.models || [];
     connected = true;
     if (!models.some(m => m.name === selected)) selected = models.find(m=>!embedding(m.name))?.name || models[0]?.name || '';
@@ -545,7 +615,7 @@ function renderModels() {
     const name = el('div','name truncate',m.name);
     name.title = m.name;
     const meta = el('div','muted details truncate',[size(m.size),m.details?.quantization_level].filter(Boolean).join(' · '));
-    const loaded = running.some(r => r.name === m.name || r.model === m.name);
+    const loaded = running.some(r => (r.name === m.name || r.model === m.name) && r.digest === m.digest);
     if (loaded) meta.append(el('span','badge',t('运行中|Running')));
     details.append(name,meta);
     const choose = el('button','grow');
@@ -553,17 +623,63 @@ function renderModels() {
     choose.disabled = !!working;
     label(choose,t('使用模型|Use model')+' '+m.name);
     choose.onclick = () => { selectModel(m.name); $('manager').close(); };
-    row.append(choose,action('info',t('查看信息|Show details'),()=>manageModel(m,'show')));
+    const warm = inference && !loaded;
+    const caption = t(warm ? '部署|Deploy' : '校验|Verify');
+    const deploy = el('button','load');
+    deploy.append(icon(warm?'play':'check'),document.createTextNode(caption));
+    label(deploy, t(warm?'校验并加载模型|Verify and load model':'校验本地权重|Verify local weights')+' '+m.name);
+    deploy.disabled = deploying || !!working || !!pulling;
+    deploy.onclick = () => activate(m,warm);
+    row.append(choose,deploy,action('info',t('查看信息|Show details'),()=>manageModel(m,'show')));
     if (loaded) row.append(action('stop',t('卸载运行中的模型|Unload model'),()=>manageModel(m,'stop')));
     row.append(action('network',t('P2P 共享|P2P share'),()=>openPeer('sharing',m.name)));
     row.append(action('trash',t('删除模型|Delete model'),()=>manageModel(m,'delete')));
+    if (deploying) row.querySelectorAll('button').forEach(b=>b.disabled=true);
     list.append(row);
   }
   ($('manager').open ? $('managerPull') : $('introPull')).append($('pullPanel'));
   layout();
 }
+async function activate(m, warm) {
+  if (deploying) return;
+  const line=$('deployStatus');
+  const notify=(message,cls='muted')=>{
+    line.className=cls;
+    line.textContent=m.name+' · '+message;
+    if (!$('manager').open) toast(line.textContent);
+  };
+  deploying=true;
+  $('managementError').textContent='';
+  $('download').disabled=true;
+  renderModels();
+  try {
+    notify(t('正在校验本地文件…|Checking local file…'));
+    const v=await (await api('verify',{model:m.name})).json();
+    if(v.verified!==true || v.model!==m.name || v.digest!=='sha256:'+m.digest || v.size!==m.size)
+      throw new Error(t('模型已变更，请刷新后重试。|Model changed. Refresh and retry.'));
+    if(warm) {
+      const lifetime=settings.keep_alive || '5m';
+      notify(t('校验通过，正在加载…|Verified. Loading…'));
+      const result=await (await api('generate',{
+        model:m.name, expected_digest:v.digest, keep_alive:lifetime, prompt:'',stream:false
+      })).json();
+      const ps=await (await api('ps')).json();
+      if(result.done!==true || result.done_reason!=='load' || result.model!==m.name ||
+         !ps.models?.some(r=>r.name===m.name && r.digest===m.digest))
+        throw new Error(t('未确认模型驻留，请检查运行状态。|Model residency could not be confirmed.'));
+      notify(t('已校验并加载|Verified and loaded')+' · '+(lifetime===-1?t('持续驻留|Keep loaded'):lifetime),'ready');
+    } else notify(t('SHA-256 校验通过|SHA-256 verified')+' · '+compactId(v.digest),'ready');
+  } catch(e) {
+    notify(e.message,'warn');
+  } finally {
+    deploying=false;
+    $('download').disabled=false;
+    await refresh();
+  }
+}
 async function manageModel(m, task) {
   $('managementError').textContent = '';
+  $('deployStatus').textContent = '';
   try {
     if (task === 'show') {
       const data = await (await api('show',{model:m.name})).json();
@@ -622,6 +738,7 @@ function peerStats(p) {
 }
 const transferLabels=new Map([
   ['pulling manifest','正在读取模型清单'],
+  ['ignoring unavailable or invalid peer source file','节点清单不可用，已跳过'],
   ['finding peers','正在查找节点'],
   ['checking saved pieces','正在校验已下载的分块'],
   ['downloading verified pieces','正在下载并校验分块'],
@@ -912,12 +1029,158 @@ $('peerForm').onsubmit=async event=>{
   }
 };
 
+// Keep the File object in the browser and send it directly. The local Rust
+// service streams it to disk, calculates SHA-256 and validates the GGUF.
+const importDialog = $('importDialog');
+let importCandidate = null, importRequest = null, suggestedName = '';
+function importMessage(text, warn=false) {
+  $('importStatus').className = warn ? 'warn' : 'muted';
+  $('importStatus').textContent = text;
+}
+function importControls(busy) {
+  for (const id of ['chooseImport','importName','importSha','warmAfterImport','closeImport']) $(id).disabled = busy;
+  $('startImport').hidden = busy;
+  $('startImport').disabled = !importCandidate || busy;
+  $('cancelImport').hidden = $('importBar').hidden = !busy;
+}
+function chooseFile(files) {
+  importCandidate = null;
+  importMessage('');
+  if (files?.length !== 1 || !/\.gguf$/i.test(files[0].name) || !files[0].size) {
+    if (files) importMessage(t('请选择一个非空的 .gguf 文件。|Choose one nonempty .gguf file.'),true);
+  } else {
+    importCandidate = files[0];
+    if (!$('importName').value.trim() || $('importName').value === suggestedName) {
+      suggestedName = importCandidate.name.slice(0,-5).toLowerCase()
+        .replace(/[^a-z0-9._-]+/g,'-').replace(/^[^a-z0-9]+/,'').slice(0,128) || 'local-model';
+      $('importName').value = suggestedName;
+    }
+  }
+  $('importFilename').textContent = importCandidate?.name || t('选择 GGUF 文件|Choose GGUF file');
+  $('importFilename').title = importCandidate?.name || '';
+  $('importFileInfo').textContent = importCandidate
+    ? size(importCandidate.size)+' · '+t('更换文件|Change file')
+    : t('也可将单个文件拖到这里|Or drag a single file here');
+  importControls(false);
+}
+function openImport(files) {
+  if ($('openImport').disabled || importDialog.open) return;
+  $('importForm').reset();
+  suggestedName = '';
+  chooseFile(files);
+  importDialog.showModal();
+}
+$('openImport').onclick = () => openImport();
+$('chooseImport').onclick = () => $('importFile').click();
+$('importFile').onchange = e => chooseFile(e.target.files);
+for (const zone of [$('openImport'),$('chooseImport')]) {
+  zone.ondragover = e => {
+    e.preventDefault();
+    if (!zone.disabled) zone.classList.add('over');
+  };
+  zone.ondragleave = () => zone.classList.remove('over');
+  zone.ondrop = e => {
+    e.preventDefault();
+    zone.classList.remove('over');
+    if (zone.disabled) return;
+    if (importDialog.open) chooseFile(e.dataTransfer.files);
+    else openImport(e.dataTransfer.files);
+  };
+}
+importDialog.oncancel = e => { if (importRequest) e.preventDefault(); };
+importDialog.onclose = () => {
+  importCandidate = null;
+  $('importForm').reset();
+};
+$('cancelImport').onclick = () => importRequest?.abort();
+function uploadFile(file, params) {
+  return new Promise((resolve,reject) => {
+    const xhr = importRequest = new XMLHttpRequest();
+    xhr.open('POST','/api/import?'+params);
+    xhr.setRequestHeader('Content-Type','application/octet-stream');
+    xhr.upload.onprogress = e => {
+      const p = {completed:e.loaded,total:file.size};
+      showMeter($('importBar'),p);
+      importMessage(t('正在复制 · |Copying · ')+progressText(p));
+    };
+    xhr.upload.onload = () => {
+      $('importBar').removeAttribute('value');
+      importMessage(t('正在校验文件并写入本机模型库…|Checking and saving the file locally…'));
+    };
+    xhr.onabort = () => reject(new DOMException(t('已取消请求，请检查模型列表。|Request cancelled. Check the model list.'),'AbortError'));
+    xhr.onerror = () => reject(new Error(t('传输中断，请检查本地服务。|Transfer interrupted. Check the local service.')));
+    xhr.onload = () => {
+      let data;
+      try { data=JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status<200 || xhr.status>=300 || data?.error) {
+        const reason=data?.error || xhr.responseText.slice(0,300) || 'HTTP '+xhr.status;
+        reject(new Error(t('导入失败 · |Import failed · ')+reason));
+      } else resolve(data);
+    };
+    xhr.send(file);
+  });
+}
+$('importForm').onsubmit = async event => {
+  event.preventDefault();
+  if (importRequest || !importCandidate) return;
+  const file = importCandidate, name = $('importName').value.trim().toLowerCase();
+  const input = $('importSha').value.trim(), pin = input.replace(/^sha256:/i,'').toLowerCase();
+  const warm = inference && $('warmAfterImport').checked;
+  if (!/^(?:[a-z0-9][\w.-]{0,127}\/)?[a-z0-9][\w.-]{0,127}(?::[a-z0-9][\w.-]{0,127})?$/.test(name)) {
+    importMessage(t('请使用英文字母或数字开头的名称，例如 my-model:latest。|Use a name starting with a letter or digit, e.g. my-model:latest.'),true);
+    return $('importName').focus();
+  }
+  if (input && !/^[a-f0-9]{64}$/.test(pin)) {
+    importMessage(t('SHA-256 应为 64 位十六进制字符。|SHA-256 must have 64 hexadecimal characters.'),true);
+    return $('importSha').focus();
+  }
+  const model = name.replace(/^library\//,'')+(name.includes(':')?'':':latest');
+  if (models.some(m=>m.name===model)) {
+    importMessage(t('已有同名模型，请换一个名称。|That model already exists. Choose another name.'),true);
+    return $('importName').focus();
+  }
+  const query = new URLSearchParams({model:name});
+  if (pin) query.set('sha256',pin);
+  importControls(true);
+  $('importBar').value = 0;
+  importMessage(t('正在复制到本机模型库…|Copying to local storage…'));
+  let data;
+  try {
+    data=await uploadFile(file,query);
+    if (data?.status!=='success' || data.model!==model || data.size!==file.size ||
+        !/^sha256:[a-f0-9]{64}$/.test(data.digest) || (pin && data.digest!=='sha256:'+pin))
+      throw new Error(t('未能确认导入结果，请刷新模型列表。|Could not confirm import. Refresh the model list.'));
+  } catch(e) {
+    importMessage(e.message,e.name!=='AbortError');
+    if (e.name==='AbortError') refresh();
+    return;
+  } finally {
+    importRequest = null;
+    importControls(false);
+  }
+  importDialog.close();
+  await refresh();
+  const match = models.find(m=>m.name===data.model && m.size===file.size && 'sha256:'+m.digest===data.digest);
+  const message = model+' · '+(match ? t('导入完成|Import complete') : t('请刷新并确认模型|Refresh to confirm the model'));
+  if ($('manager').open) {
+    $('deployStatus').textContent = message;
+    $('deployStatus').className = match ? 'ready' : 'warn';
+  } else toast(message);
+  if (!match || working) return;
+  selectModel(match.name);
+  if (warm && inference) await activate(match,true);
+};
+
 $('cancelPull').onclick = () => pulling?.abort();
 $('pullForm').onsubmit = async event => {
   event.preventDefault();
   const name = $('pullName').value.trim();
-  if (!name || pulling) return;
+  if (!name || pulling || deploying) return;
+  const warm=inference && $('warmAfterPull').checked;
+  $('deployStatus').textContent='';
+  $('warmAfterPull').disabled=true;
   pulling = new AbortController();
+  $('openImport').disabled=true;
   $('cancelPull').hidden = false;
   $('pullName').disabled = $('download').hidden = true;
   $('pullProgress').hidden = false;
@@ -927,7 +1190,7 @@ $('pullForm').onsubmit = async event => {
   $('pullStatus').textContent = t('正在连接模型仓库…|Connecting to registry…');
   $('bar').hidden = false;
   $('bar').removeAttribute('value');
-  let success = false;
+  let success = false, installed;
   try {
     const body=$('registryOnly').checked?{model:name,p2p:false}:{model:name};
     await stream('pull',body,p => {
@@ -936,11 +1199,17 @@ $('pullForm').onsubmit = async event => {
       if(p.total>0) $('pullStatus').textContent += ' · '+progressText(p);
       showMeter($('bar'),p);
       if (typeof p.peer_bytes==='number') $('pullSources').textContent=peerStats(p);
+      if (typeof p.registry_parallelism==='number') {
+        const n=p.registry_parallelism;
+        $('pullSources').textContent=n===0 ? t('已复用本地权重|Verified local cache') :
+          n===1 ? t('仓库下载|Registry download') : t('仓库并发上限 |Registry concurrency limit ')+n;
+      }
     },pulling.signal);
     if (!success) throw new Error(t('下载中断。请重试。|Download interrupted. Try again.'));
     await refresh();
     const match = models.find(m => m.name === name.toLowerCase() || m.name === name.toLowerCase()+':latest');
     if (match && !working) selectModel(match.name);
+    installed=match;
     $('pullName').value = '';
     $('pullStatus').textContent = name+' · '+t('下载完成|Download complete');
   } catch(e) {
@@ -949,10 +1218,15 @@ $('pullForm').onsubmit = async event => {
   } finally {
     pulling = null;
     $('cancelPull').hidden = true;
+    $('warmAfterPull').disabled=false;
     $('registryOnly').disabled=false;
     $('pullName').disabled = $('download').hidden = false;
     $('bar').hidden = true;
-    layout();
+    renderModels();
+  }
+  if(success && warm) {
+    if(installed) await activate(installed,true);
+    else toast(t('请在管理模型中确认下载结果。|Check the download in Manage models.'));
   }
 };
 
@@ -985,7 +1259,10 @@ function layout() {
   $('hero').hidden = !empty;
   $('welcome').textContent = t(ready ? '今天想聊什么？|What’s on your mind?' : '用 Olama 开始对话|Get started with Olama');
   $('intro').hidden = ready;
-  $('intro').textContent = t('先下载一个模型，在本机运行。|Download a model to run on this machine.');
+  $('intro').textContent = t(registry
+    ? '导入本地文件，或从仓库和 P2P 节点获取模型。|Import a file or get a model from a registry or P2P peers.'
+    : '导入本地文件，或通过 P2P 接收模型。|Import a file or receive a model from P2P peers.');
+  $('openImport').disabled = !!working || !!pulling || deploying;
   const vector = embedding(selected);
   $('vectorLabel').hidden = !vector;
   $('system').hidden = vector;
@@ -1000,7 +1277,7 @@ function layout() {
   $('model').disabled = !!working;
   $('system').classList.toggle('active',!!settings.system);
   $('hint').hidden = empty;
-  $('quick').hidden = !empty || vector;
+  $('quick').hidden = !empty || vector || (!ready && !registry);
   $('quick').replaceChildren();
   if (empty) {
     const choices = ready ? [
