@@ -5,7 +5,6 @@ use crate::{
     store::Model,
 };
 use anyhow::{Context, Result, bail, ensure};
-use chrono::Utc;
 use llama_cpp_2::{
     context::params::{LlamaContextParams, LlamaPoolingType},
     llama_backend::LlamaBackend,
@@ -23,6 +22,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use time::OffsetDateTime;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 pub enum Event {
@@ -245,7 +245,7 @@ fn report(j: &Job) -> Value {
     let m = &j.model;
     let end = j.idle.map_or_else(
         || "9999-12-31T23:59:59Z".to_owned(),
-        |d| (Utc::now() + d).to_rfc3339(),
+        |d| crate::time_compat::rfc3339_expiry(OffsetDateTime::now_utc() + d),
     );
     json!({"name":m.name,"model":m.name,"size":m.size,
         "digest":m.digest.trim_start_matches("sha256:"),"details":m.details,

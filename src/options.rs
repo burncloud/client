@@ -169,13 +169,13 @@ pub fn keep_alive(v: &Value) -> Result<Option<Duration>> {
         Value::String(s) if s.starts_with('-') => {
             let rest = &s[1..];
             ensure!(
-                rest.parse::<u64>().is_ok() || humantime::parse_duration(rest).is_ok(),
+                rest.parse::<u64>().is_ok() || crate::time_compat::parse_duration(rest).is_ok(),
                 "invalid keep_alive"
             );
             return Ok(None);
         }
         Value::String(s) if s == "0" => Duration::ZERO,
-        Value::String(s) => humantime::parse_duration(s).context("invalid keep_alive")?,
+        Value::String(s) => crate::time_compat::parse_duration(s).context("invalid keep_alive")?,
         _ => bail!("keep_alive must be seconds or a duration"),
     };
     ensure!(
@@ -215,5 +215,27 @@ mod tests {
         assert_eq!(keep_alive(&json!(-1)).unwrap(), None);
         assert_eq!(keep_alive(&json!("0")).unwrap(), Some(Duration::ZERO));
         assert!(keep_alive(&json!("oops")).is_err());
+        assert_eq!(
+            keep_alive(&Value::Null).unwrap(),
+            Some(Duration::from_secs(300))
+        );
+        assert_eq!(
+            keep_alive(&json!(1.25)).unwrap(),
+            Some(Duration::new(1, 250_000_000))
+        );
+        assert_eq!(keep_alive(&json!("-2h30m")).unwrap(), None);
+        assert_eq!(
+            keep_alive(&json!("3650d")).unwrap(),
+            Some(Duration::from_secs(315_360_000))
+        );
+        for invalid in [
+            json!("1"),
+            json!("-oops"),
+            json!("10y"),
+            json!(315_360_001),
+            json!("18446744073709551615s 1s"),
+        ] {
+            assert!(keep_alive(&invalid).is_err(), "{invalid}");
+        }
     }
 }

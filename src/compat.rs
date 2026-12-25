@@ -2,9 +2,9 @@
 //! All generation still uses the local chat engine. No API keys are forwarded.
 use crate::prompt;
 use anyhow::{Context, Result, bail, ensure};
-use chrono::Utc;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
+use time::OffsetDateTime;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Extra {
@@ -221,10 +221,10 @@ fn part(text: &str) -> Value {
 impl StreamState {
     pub fn new(kind: Extra, model: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let id = format!(
             "{:x}_{:x}",
-            now.timestamp_micros(),
+            crate::time_compat::timestamp_micros(now),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         Self {
@@ -232,7 +232,7 @@ impl StreamState {
             model: model.to_owned(),
             message_id: format!("msg_{id}"),
             response_id: format!("resp_{id}"),
-            created: now.timestamp(),
+            created: now.unix_timestamp(),
             sequence: 0,
             text: String::new(),
         }
@@ -280,7 +280,7 @@ impl StreamState {
             if clipped {
                 result["incomplete_details"] = json!({"reason":"max_output_tokens"});
             } else {
-                result["completed_at"] = json!(Utc::now().timestamp());
+                result["completed_at"] = json!(OffsetDateTime::now_utc().unix_timestamp());
             }
             result["output"] = json!([{
                 "type":"message","id":self.message_id,"role":"assistant","status":status,"content":[part(text)]

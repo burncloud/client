@@ -15,7 +15,6 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{delete, get, head, post},
 };
-use chrono::DateTime;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -190,7 +189,7 @@ pub fn frames(sse: bool, body: Body) -> Response {
 
 fn summary(m: &Model, openai: bool) -> Value {
     if openai {
-        let created = DateTime::parse_from_rfc3339(&m.modified_at).map_or(0, |t| t.timestamp());
+        let created = crate::time_compat::parse_created(&m.modified_at);
         json!({"id":m.name,"object":"model","created":created,"owned_by":m.name.split_once('/').map_or("library",|(owner,_)|owner)})
     } else {
         json!({"model":m.name,"name":m.name,"modified_at":m.modified_at,"size":m.size,
