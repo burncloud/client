@@ -137,4 +137,4 @@ python3 deploy/test-user.py target/release/burncloud
 
 ## 标准 Ubuntu CI 中的真实用户服务测试
 
-`deploy/test-user-systemd.sh` 只允许在 GitHub-hosted Linux VM（PID 1 为 systemd、非 root runner）执行；若发现已有服务或配置将拒绝。使用真实 systemd 用户总线和临时启用的 linger，校验 CI 解包二进制及运行中 MainPID 的实际摘要，执行安装、重启、真实 384 维 all-minilm 模型请求、同版本不同摘要的受控切换及回退。固定模型文件仅作公开测试样本，服务本身关闭仓库和 P2P。该检查不证明普通登录/注销启动行为、不等同真实跨版本升级，也不覆盖其他目标发行版。
+`deploy/test-user-systemd.sh` 只允许在 GitHub-hosted Linux VM（PID 1 为 systemd、非 root runner）执行；若发现已有服务或配置将拒绝。使用真实 systemd 用户总线和临时启用的 linger，校验 CI 解包二进制及运行中 MainPID 的实际摘要，执行安装、重启、真实 384 维 all-minilm 模型请求、同版本不同摘要的受控切换及回退。固定模型文件仅作公开测试样本，服务本身关闭仓库和 P2P。该默认检查不证明普通登录/注销启动行为、不等同真实跨版本升级，也不覆盖其他目标发行版。0.3.2 候选分支额外下载先前冻结、独立固定摘要的 0.3.1 CPU包（CI 51706781717），测试真实用户服务安装旧版本、升级/重启新版本、回退旧版本，核对旧模型清单、OpenAI时间字段和实际运行二进制摘要，确认真实模型仍可用。旧制品过期时该分支验收应改用另一个已验证且授权的原始制品，不能以同版本假装跨版本。
