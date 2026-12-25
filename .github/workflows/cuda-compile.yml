@@ -48,7 +48,7 @@ jobs:
       - name: Fetch digest-verified NVIDIA redistributable build components
         run: |
           python3 scripts/fetch-cuda-redist.py --dest "$RUNNER_TEMP/burncloud-cuda13"
-      - name: Compile and link actual SM100/SM103 CUDA candidate, no execution
+      - name: Compile and link actual SM89/SM100/SM103 CUDA candidate, no execution
         run: |
           BURNCLOUD_CUDA_ROOT="$RUNNER_TEMP/burncloud-cuda13" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/burncloud-cuda-target" \
