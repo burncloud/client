@@ -134,3 +134,7 @@ python3 deploy/test-user.py target/release/burncloud
 ```
 
 测试需要 Python 3、可运行的 Linux 程序以及临时磁盘空间。它使用临时主目录、模拟的 systemctl 和真实的 BurnCloud Node 进程，通过随机回环端口探测版本。测试覆盖旧版服务冲突、旧配置迁移、新旧变量优先级、首次失败、正常安装、摘要不符、同版本重复安装、升级、回退、升级失败恢复、备份损坏和模型目录保留。它不更改实际账号的用户服务。真实的 systemd 登录启动和注销行为仍需在部署主机上验证。
+
+## 标准 Ubuntu CI 中的真实用户服务测试
+
+`deploy/test-user-systemd.sh` 只允许在 GitHub-hosted Linux VM（PID 1 为 systemd、非 root runner）执行；若发现已有服务或配置将拒绝。使用真实 systemd 用户总线和临时启用的 linger，校验 CI 解包二进制及运行中 MainPID 的实际摘要，执行安装、重启、真实 384 维 all-minilm 模型请求、同版本不同摘要的受控切换及回退。固定模型文件仅作公开测试样本，服务本身关闭仓库和 P2P。该检查不证明普通登录/注销启动行为、不等同真实跨版本升级，也不覆盖其他目标发行版。
