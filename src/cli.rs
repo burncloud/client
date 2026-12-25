@@ -484,7 +484,7 @@ fn peer_status(state: &Value) {
         );
         for source in item["sources"].as_array().into_iter().flatten() {
             println!(
-                "  {:.12}    {}    {}",
+                "  {:.12}    route samples: {}    {}",
                 source["node_id"].as_str().unwrap_or("-"),
                 source["route"].as_str().unwrap_or("-"),
                 size(counter(source, "bytes"))

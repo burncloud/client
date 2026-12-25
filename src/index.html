@@ -876,8 +876,13 @@ function renderPeerStatus(state) {
       details.open=expanded.has(p.digest);
       details.append(el('summary','',t('节点明细|Source details')));
       for(const s of p.sources) {
-        const route=s.route==='direct'?t('直连|Direct'):s.route==='relay'?t('中继|Relay'):s.route;
-        details.append(el('div','muted',[compactId(s.node_id),route,size(s.bytes)].join(' · ')));
+        const labels={direct:'采样直连|Sampled direct',relay:'采样中继|Sampled relay',mixed:'混合采样|Mixed samples',unknown:'路径不确定|Uncertain route'};
+        const route=t(labels[s.route]||labels.unknown);
+        const observed=s.sampled_route_bytes;
+        const row=el('div','muted',[compactId(s.node_id),route,size(s.bytes)].join(' · '));
+        if(observed) row.title=t('分片完成时采样归类，非链路流量|Classified by completion-time samples, not path traffic')+': '+['direct','relay','unknown'].map(k=>t(labels[k])+' '+size(observed[k]||0)).join(' · ');
+        else row.title=t('旧版仅最后一次路由标签|Legacy last route sample only');
+        details.append(row);
       }
       meter.append(details);
     }
