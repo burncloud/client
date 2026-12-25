@@ -38,6 +38,7 @@ struct Job {
     path: PathBuf,
     body: Value,
     options: Options,
+    gpu_offload_supported: bool,
     embed: bool,
     idle: Option<Duration>,
     tx: Sender<Event>,
@@ -103,11 +104,7 @@ impl Cache {
             }
             self.publish();
             let layers = if gpu < 0 {
-                if backend.supports_gpu_offload() {
-                    10000
-                } else {
-                    0
-                }
+                if j.gpu_offload_supported { 10000 } else { 0 }
             } else {
                 gpu as u32
             };
@@ -142,6 +139,7 @@ fn limit(key: &str, default: usize, max: usize) -> Result<usize> {
 pub struct Engine {
     queue: SyncSender<Job>,
     snapshot: Snapshot,
+    gpu_offload_supported: bool,
 }
 impl Engine {
     pub fn new() -> Result<Self> {
@@ -149,6 +147,7 @@ impl Engine {
         if crate::config::var_os("BURNCLOUD_DEBUG").is_none() {
             backend.void_logs();
         }
+        let gpu_offload_supported = backend.supports_gpu_offload();
         let slots = limit("BURNCLOUD_MAX_LOADED_MODELS", 1, 32)?;
         let (queue, requests) = mpsc::sync_channel::<Job>(limit("BURNCLOUD_MAX_QUEUE", 16, 256)?);
         let snapshot = Snapshot::default();
@@ -184,7 +183,16 @@ impl Engine {
                     let _ = post(&req.tx, last);
                 }
             })?;
-        Ok(Self { queue, snapshot })
+        Ok(Self {
+            queue,
+            snapshot,
+            gpu_offload_supported,
+        })
+    }
+
+    /// Backend-reported startup capability, not a measurement of GPU layers or VRAM.
+    pub fn supports_gpu_offload(&self) -> bool {
+        self.gpu_offload_supported
     }
 
     pub fn ps(&self) -> Vec<Value> {
@@ -205,12 +213,21 @@ impl Engine {
             }
         }
         let idle = keep_alive(&body["keep_alive"])?;
+        // Reject an explicit positive layer request before queueing, so the
+        // request cannot silently run on CPU or mutate resident model state.
+        // An empty unload request does not need GPU capability.
+        let unload = empty_generation(&body, embed) && idle == Some(Duration::ZERO);
+        ensure!(
+            unload || options.num_gpu <= 0 || self.gpu_offload_supported,
+            "GPU offload is unavailable; use num_gpu=0 or automatic num_gpu=-1"
+        );
         let (tx, rx) = channel(32);
         let job = Job {
             model,
             path,
             body,
             options,
+            gpu_offload_supported: self.gpu_offload_supported,
             embed,
             idle,
             tx,
@@ -250,7 +267,7 @@ fn report(j: &Job) -> Value {
     json!({"name":m.name,"model":m.name,"size":m.size,
         "digest":m.digest.trim_start_matches("sha256:"),"details":m.details,
         "expires_at":end,"context_length":j.options.num_ctx,
-        "size_vram":if j.options.num_gpu==0 || !cfg!(any(feature="metal",feature="cuda",feature="vulkan",feature="rocm",target_os="macos")){Some(0)}else{None}
+        "size_vram":if j.options.num_gpu==0 || !j.gpu_offload_supported{Some(0)}else{None}
     })
 }
 
@@ -258,11 +275,14 @@ fn nanos(start: Instant) -> u64 {
     start.elapsed().as_nanos() as u64
 }
 
+fn empty_generation(body: &Value, embed: bool) -> bool {
+    !embed
+        && body["prompt"].as_str().is_none_or(str::is_empty)
+        && body["messages"].as_array().is_none_or(Vec::is_empty)
+}
+
 fn process(backend: &LlamaBackend, cache: &mut Cache, j: &Job) -> Result<Value> {
-    let b = &j.body;
-    let empty = !j.embed
-        && b["prompt"].as_str().is_none_or(str::is_empty)
-        && b["messages"].as_array().is_none_or(Vec::is_empty);
+    let empty = empty_generation(&j.body, j.embed);
     if empty && j.idle == Some(Duration::ZERO) {
         return Ok(json!({"done_reason":"unload","load_duration":0}));
     }

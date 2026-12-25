@@ -196,7 +196,25 @@ def burst(server, path, payload, check, error_message):
 def overload(args):
     with isolated(args.binary, 1) as (server, runtime):
         server.install('resilience-chat', args.chat, CHAT_SHA)
-        require_real_text(server.checked('/api/generate', native_payload(8)))
+        require(runtime.get('gpu_offload_supported') is False, 'this CPU gate requires a CPU-only runtime')
+        for stream in (False, True):
+            positive_gpu = native_payload(8, stream)
+            positive_gpu['options']['num_gpu'] = 1
+            status, body = server.request('/api/generate', positive_gpu)
+            require(status == 400 and 'GPU offload is unavailable' in body.get('error', ''),
+                    'explicit GPU request was not rejected by the CPU-only runtime')
+        require(server.checked('/api/ps')['models'] == [], 'rejected GPU request made a model resident')
+        cpu = native_payload(8)
+        cpu['options']['num_gpu'] = 0
+        require_real_text(server.checked('/api/generate', cpu))
+        resident_before = server.checked('/api/ps')
+        require(resident_before['models'][0]['size_vram'] == 0,
+                'explicit CPU request reports incorrect VRAM')
+        status, body = server.request('/api/generate', positive_gpu)
+        require(status == 400 and 'GPU offload is unavailable' in body.get('error', ''),
+                'explicit GPU request on resident model was not rejected')
+        require(server.checked('/api/ps') == resident_before,
+                'rejected GPU request changed resident model state')
         messages = [{'role': 'user', 'content': PROMPT}]
         native = burst(server, '/api/generate', native_payload(64), require_real_text,
                        lambda body: body['error'])
@@ -235,6 +253,7 @@ def overload(args):
         return {'runtime_version': runtime['version'], 'waiting_queue': 1, 'burst_clients': 16,
                 'native': native, 'openai': openai, 'anthropic': anthropic,
                 'metadata_responsive': True, 'recovery_real_inference': True,
+                'explicit_gpu_request_rejected': True, 'explicit_cpu_vram_zero': True,
                 'disconnect_recovery_s': round(time.monotonic() - start, 3)}
 
 
@@ -246,6 +265,10 @@ def soak(args):
     with isolated(args.binary, 8) as (server, _):
         server.install('resilience-chat', args.chat, CHAT_SHA)
         server.install('resilience-embed', args.embed, EMBED_SHA)
+        status, body = server.request('/api/embed', {'model': 'resilience-embed', 'input': 'hello',
+                                                     'options': {'num_gpu': 1}})
+        require(status == 400 and 'GPU offload is unavailable' in body.get('error', ''),
+                'CPU-only runtime did not reject explicit GPU embedding request')
         before = server.checked('/api/tags')
 
         def infer(kind):
