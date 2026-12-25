@@ -112,3 +112,18 @@ HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 1
 `last` 只记录最近一次分片任务，不包括随后可能发生的普通仓库回退和模型清单写入。请以命令退出码或 API 最终响应判断安装是否成功。
 
 本版用于授权 GGUF 分发。它没有接入公网资源索引、迅雷私有网络、磁力链、BT 或电驴。只分享安装完成的完整权重。不会在下载途中向第三方转发分片。
+
+## 公网验收工具（在获授权的三台测试机上运行）
+
+脚本 `scripts/benchmark-peer-receiver.py` 需要 Python 3.11+，使用全新的临时接收目录、禁用模型仓库、管理服务仅绑定随机回环端口。发送端在各自受控测试机上导入同一份允许分发的已校验 GGUF，然后分别用 `burncloud p2p share 模型名` 将凭证写入私有文件，安全传送给接收机。不要将凭证写入日志或命令参数。接收机将两个凭证经 stdin 交给脚本，例如：
+
+```sh
+umask 077
+cat a.ticket b.ticket | python3 scripts/benchmark-peer-receiver.py \
+  --binary ./burncloud --sha256 "$EXPECTED_SHA256" --size "$EXPECTED_BYTES" \
+  --mode direct --report direct.json
+```
+
+`relay` 仅在双方授权且允许公共中继元数据暴露时单独试验（`--mode relay`，发送端也按中继文档配置）；报告不会覆盖已有文件。归档的报告包括二进制及权重 SHA-256、总耗时、有效吞吐、首次观察到已验证分片的时间（不是网络首字节 TTFB）、每个节点/源站/复用字节与路由采样。节点 ID 和路由记录不含凭证，但对外分享报告前仍应确认授权。实际路径流量不能从采样归类推导。每轮应固定权重、接收机器、并发/限速及可用种子，冷缓存测试 direct-only 与 relay-enabled；与迅雷不能控制相同来源时只称用户体验比较，不作性能等价结论。
+
+`python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$BURNCLOUD_TEST_EMBED" --sha256 "$EXPECTED_SHA256"` 是同机双节点回归，包括完整摘要、冷缓存、采样字节守恒和禁止覆盖报告，不是公网验收。
