@@ -13,6 +13,17 @@ if [[ ${LD_LIBRARY_PATH:-} == *stubs* ]]; then
 fi
 export CUDA_PATH="$cuda_root"
 export CUDA_ROOT="$cuda_root"
+# find_cuda_helper 0.2.0 on Linux does not use CUDA_PATH or CUDA_ROOT
+# for linker search. CUDA_LIBRARY_PATH is a list of toolkit roots, not
+# library directories. Keep it deterministic and build-only (not LD_LIBRARY_PATH).
+export CUDA_LIBRARY_PATH="$cuda_root"
+for library in libcudart_static.a libcublas_static.a libcublasLt_static.a libculibos.a stubs/libcuda.so; do
+    [[ -f "$cuda_root/lib64/$library" ]] || {
+        echo "Missing verified CUDA link library: $library" >&2
+        exit 1
+    }
+done
+printf 'Build-only CUDA_LIBRARY_PATH=%s\n' "$CUDA_LIBRARY_PATH"
 export CUDAToolkit_ROOT="$cuda_root"
 export PATH="$cuda_root/bin:$PATH"
 export CMAKE_CUDA_COMPILER="$cuda_root/bin/nvcc"
@@ -35,11 +46,18 @@ nvcc --list-gpu-code | grep -E '^sm_(100|103)$'
 df -h "$cuda_root" "$root"
 cargo build --locked --release --features cuda
 binary="$CARGO_TARGET_DIR/release/burncloud"
-python3 - "$CARGO_TARGET_DIR" "$CMAKE_CUDA_COMPILER" <<'PY'
+python3 - "$CARGO_TARGET_DIR" "$CMAKE_CUDA_COMPILER" "$CUDA_LIBRARY_PATH" <<'PY'
 from pathlib import Path
 import sys
 caches = list(Path(sys.argv[1]).glob("release/build/llama-cpp-sys-*/out/build/CMakeCache.txt"))
 assert len(caches) == 1, caches
+outputs = list(Path(sys.argv[1]).glob("release/build/llama-cpp-sys-*/output"))
+assert len(outputs) == 1, outputs
+link_search = outputs[0].read_text().splitlines()
+for path in (Path(sys.argv[3]) / "lib64", Path(sys.argv[3]) / "lib64/stubs"):
+    entry = f"cargo:rustc-link-search=native={path}"
+    assert entry in link_search, f"missing actual CUDA build-script linker search: {entry}"
+    print(entry)
 actual = {}
 for line in caches[0].read_text().splitlines():
     if not line or line.startswith(("#", "//")) or ":" not in line or "=" not in line:
