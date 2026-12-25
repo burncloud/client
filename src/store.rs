@@ -8,13 +8,13 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::body::Body;
-use chrono::Utc;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 use tokio::{
     fs::{self, File},
     io::{AsyncReadExt, AsyncWriteExt, BufWriter},
@@ -214,7 +214,7 @@ impl Store {
 
     async fn commit(&self, mut model: Model) -> Result<()> {
         model.size = fs::metadata(self.path(&model.digest)?).await?.len();
-        model.modified_at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        model.modified_at = crate::time_compat::rfc3339_nanos(OffsetDateTime::now_utc());
         let old = match self.get(&model.name).await {
             Ok(existing) => Some(existing.digest),
             Err(e)

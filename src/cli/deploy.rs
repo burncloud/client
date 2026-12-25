@@ -60,7 +60,7 @@ fn lifetime(text: &str) -> Result<Value, String> {
     let (duration, encoded) = if let Ok(seconds) = text.parse::<u64>() {
         (Duration::from_secs(seconds), json!(seconds))
     } else {
-        let duration = humantime::parse_duration(text)
+        let duration = crate::time_compat::parse_duration(text)
             .map_err(|_| "use a duration such as 30m, a positive number of seconds, or -1")?;
         (duration, json!(text))
     };
@@ -297,5 +297,35 @@ impl Deploy {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::lifetime;
+    use serde_json::json;
+
+    #[test]
+    fn cli_lifetime_preserves_seconds_and_duration_policy() {
+        for (text, expected) in [
+            ("-1", json!(-1)),
+            ("90", json!(90)),
+            ("1h30m", json!("1h30m")),
+            ("1.5s", json!("1.5s")),
+            ("3650d", json!("3650d")),
+        ] {
+            assert_eq!(lifetime(text).unwrap(), expected, "{text}");
+        }
+        for invalid in [
+            "0",
+            "0s",
+            "-5s",
+            "-2",
+            "10y",
+            "0.1ns",
+            "18446744073709551615s 1s",
+        ] {
+            assert!(lifetime(invalid).is_err(), "{invalid}");
+        }
     }
 }

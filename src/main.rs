@@ -17,6 +17,7 @@ mod prompt;
 #[cfg(feature = "inference")]
 mod protocol;
 mod store;
+mod time_compat;
 #[cfg(feature = "inference")]
 mod tools;
 mod transport;

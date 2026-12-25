@@ -9,12 +9,12 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use axum::{body::Body, response::Response};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::Utc;
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicU64, Ordering},
 };
+use time::OffsetDateTime;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -244,7 +244,7 @@ struct Wire {
 impl Wire {
     fn new(kind: Kind, name: &str, include_usage: bool) -> Self {
         static ID: AtomicU64 = AtomicU64::new(1);
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let prefix = if kind.chat() { "chatcmpl" } else { "cmpl" };
         let extra = if let Kind::Other(k) = kind {
             Some(StreamState::new(k, name))
@@ -256,10 +256,10 @@ impl Wire {
             name: name.into(),
             id: format!(
                 "{prefix}-{}-{}",
-                now.timestamp_micros(),
+                crate::time_compat::timestamp_micros(now),
                 ID.fetch_add(1, Ordering::Relaxed)
             ),
-            created: now.timestamp(),
+            created: now.unix_timestamp(),
             include_usage,
             extra,
         }
@@ -267,7 +267,7 @@ impl Wire {
     fn native(&self, text: &str, metrics: Option<Value>) -> Value {
         let done = metrics.is_some();
         let mut v = metrics.unwrap_or_else(|| json!({}));
-        v["created_at"] = json!(Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
+        v["created_at"] = json!(crate::time_compat::rfc3339_nanos(OffsetDateTime::now_utc()));
         v["model"] = json!(self.name);
         v["done"] = json!(done);
         if self.kind.chat() {
