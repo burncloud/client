@@ -5,8 +5,15 @@ set -euo pipefail
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]] || { echo 'Disposable GitHub-hosted Linux VM required' >&2; exit 2; }
 [[ $(ps -p 1 -o comm=) == systemd && $EUID != 0 && $HOME == /* && $HOME != / ]] || { echo 'PID 1 must be systemd, and runner must be non-root' >&2; exit 2; }
-[[ $# == 1 && -f $1 ]] || { echo 'Pass the exact CPU release tarball' >&2; exit 2; }
+[[ ( $# == 1 || $# == 3 ) && -f $1 ]] || { echo 'Pass current CPU tarball and optionally a previous tarball plus its pinned SHA-256' >&2; exit 2; }
 archive=$(realpath "$1")
+previous_archive=''
+previous_expected=''
+if [[ $# == 3 ]]; then
+    [[ -f $2 && $3 =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid previous archive or pin' >&2; exit 2; }
+    previous_archive=$(realpath "$2")
+    previous_expected=$3
+fi
 work=$(mktemp -d "${RUNNER_TEMP:?}/burncloud-systemd.XXXXXXXX")
 uid=$(id -u)
 owner=$(id -un)
@@ -45,12 +52,28 @@ if [[ -n $fragment ]] || systemctl --user is-active --quiet "$unit" || systemctl
 managed_by_test=1
 printf 'PID1=%s; UID=%s; user manager=linger smoke (not login/logout)\n' "$(ps -p 1 -o comm=)" "$uid"
 (cd "$(dirname "$archive")" && sha256sum -c "$(basename "$archive").sha256")
-tar -xzf "$archive" -C "$work"
-pkg=$(find "$work" -mindepth 1 -maxdepth 1 -type d -name 'burncloud-node-*-linux-x86_64' -print -quit)
+mkdir "$work/current"
+tar -xzf "$archive" -C "$work/current"
+pkg=$(find "$work/current" -mindepth 1 -maxdepth 1 -type d -name 'burncloud-node-*-linux-x86_64' -print -quit)
 [[ -n $pkg && -x $pkg/burncloud ]] || { echo 'Missing extracted CLI' >&2; exit 1; }
 (cd "$pkg" && sha256sum -c SHA256SUMS)
 primary_hash=$(sha256sum < "$pkg/burncloud"); primary_hash=${primary_hash%% *}
 installer="$pkg/deploy/burncloud-node-user.sh"
+previous_pkg=''
+previous_hash=''
+if [[ -n $previous_archive ]]; then
+    previous_actual=$(sha256sum < "$previous_archive"); previous_actual=${previous_actual%% *}
+    [[ $previous_actual == "$previous_expected" ]] || { echo 'Previous pinned archive digest mismatch' >&2; exit 1; }
+    (cd "$(dirname "$previous_archive")" && sha256sum -c "$(basename "$previous_archive").sha256")
+    mkdir "$work/previous"
+    tar -xzf "$previous_archive" -C "$work/previous"
+    previous_pkg=$(find "$work/previous" -mindepth 1 -maxdepth 1 -type d -name 'burncloud-node-*-linux-x86_64' -print -quit)
+    [[ -n $previous_pkg && -x $previous_pkg/burncloud ]]
+    (cd "$previous_pkg" && sha256sum -c SHA256SUMS)
+    previous_hash=$(sha256sum < "$previous_pkg/burncloud"); previous_hash=${previous_hash%% *}
+    [[ $previous_hash != "$primary_hash" && $("$previous_pkg/burncloud" --version) != $("$pkg/burncloud" --version) ]] || { echo 'Cross-version mode requires two genuinely different versions' >&2; exit 1; }
+    printf 'Cross-version previous=%s SHA=%s, current=%s SHA=%s\n' "$("$previous_pkg/burncloud" --version)" "$previous_hash" "$("$pkg/burncloud" --version)" "$primary_hash"
+fi
 port=$(python3 - <<'PY'
 import socket
 with socket.socket() as sock:
@@ -81,8 +104,13 @@ check_service() {
 verify_model() {
     "$install_dir/burncloud" embed ci-vector 'systemd rollback acceptance' | python3 -c 'import json,sys,math; v=json.load(sys.stdin); assert len(v)==384 and all(math.isfinite(x) for x in v); print("Embedding dimensions",len(v))'
 }
-bash "$installer" install "$pkg/burncloud" --sha256 "$primary_hash"
-check_service "$primary_hash"
+if [[ -n $previous_pkg ]]; then
+    bash "$previous_pkg/deploy/burncloud-node-user.sh" install "$previous_pkg/burncloud" --sha256 "$previous_hash"
+    check_service "$previous_hash"
+else
+    bash "$installer" install "$pkg/burncloud" --sha256 "$primary_hash"
+    check_service "$primary_hash"
+fi
 # Fixed raw fixture, no model service, never re-share. Registry is disabled.
 weight="$work/all-minilm.gguf"
 pin=797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662
@@ -90,6 +118,30 @@ curl -fLsS --retry 2 --max-time 180 "https://registry.ollama.ai/v2/library/all-m
 printf '%s  %s\n' "$pin" "$weight" | sha256sum -c
 "$install_dir/burncloud" deploy ci-vector --file "$weight" --sha256 "$pin" --offline --json
 verify_model
+if [[ -n $previous_pkg ]]; then
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/api/tags" > "$work/before-tags.json"
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/v1/models" > "$work/before-openai.json"
+    bash "$installer" install "$pkg/burncloud" --sha256 "$primary_hash"
+    check_service "$primary_hash"
+    verify_model
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/api/tags" > "$work/after-tags.json"
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/v1/models" > "$work/after-openai.json"
+    cmp "$work/before-tags.json" "$work/after-tags.json"
+    cmp "$work/before-openai.json" "$work/after-openai.json"
+    systemctl --user restart "$unit"
+    for _ in $(seq 1 30); do if bash "$installer" status >/dev/null 2>&1; then break; fi; sleep 1; done
+    check_service "$primary_hash"
+    verify_model
+    bash "$installer" rollback
+    check_service "$previous_hash"
+    verify_model
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/api/tags" > "$work/rollback-tags.json"
+    curl -q --noproxy '*' -fsS --max-time 10 "http://$BURNCLOUD_HOST/v1/models" > "$work/rollback-openai.json"
+    cmp "$work/before-tags.json" "$work/rollback-tags.json"
+    cmp "$work/before-openai.json" "$work/rollback-openai.json"
+    echo 'PASS actual real systemd cross-version upgrade/restart/rollback, model metadata preserved and real embedding. Linger smoke; ordinary login/logout not tested.'
+    exit 0
+fi
 systemctl --user restart "$unit"
 for _ in $(seq 1 30); do if bash "$installer" status >/dev/null 2>&1; then break; fi; sleep 1; done
 check_service "$primary_hash"

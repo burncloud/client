@@ -23,6 +23,9 @@ jobs:
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: cargo test --locked --no-default-features -- --test-threads=1
   linux-cpu:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -44,9 +47,34 @@ jobs:
       - run: python3 deploy/test-user.py target/release/burncloud
       - run: bash scripts/package-linux.sh
       - run: python3 scripts/test-package.py target/release/burncloud dist/burncloud-node-*-linux-x86_64.tar.gz
+      - name: Record release candidate identity (not approval)
+        run: |
+          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          archive="$1"
+          version=$(target/release/burncloud --version | cut -d' ' -f2)
+          python3 scripts/verify-release-candidate.py --archive "$archive" --checksum "$archive.sha256" --source-sha "$(git rev-parse HEAD)" --version "$version" --archive-sha256 "$(cut -d' ' -f1 "$archive.sha256")" --run-id "$GITHUB_RUN_ID" > dist/release-candidate.json
+          cat dist/release-candidate.json
+      - name: Download frozen previous candidate for 0.3.2 transition
+        if: github.head_ref == 'chore/0.3.2-candidate' || github.ref_name == 'chore/0.3.2-candidate'
+        uses: actions/download-artifact@v4
+        with:
+          name: burncloud-node-linux-x86_64
+          github-token: ${{ github.token }}
+          run-id: 51706781717
+          path: ${{ runner.temp }}/burncloud-previous-candidate
       - name: Real systemd user-manager smoke (hosted VM)
         timeout-minutes: 8
-        run: bash deploy/test-user-systemd.sh dist/burncloud-node-*-linux-x86_64.tar.gz
+        run: |
+          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          if [[ "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" == chore/0.3.2-candidate ]]; then
+            prev="$RUNNER_TEMP/burncloud-previous-candidate/burncloud-node-0.3.1-linux-x86_64.tar.gz"
+            python3 scripts/verify-release-candidate.py --archive "$prev" --checksum "$prev.sha256" --source-sha fcae089e714c9d012a5b2ec5eb66433fade7ad71 --version 0.3.1 --archive-sha256 215d38dc41abeb5e3c2b3bce1fa39eefa5bf2817bbbfa660b98f6b2017f6fdb6
+            bash deploy/test-user-systemd.sh "$1" "$prev" 215d38dc41abeb5e3c2b3bce1fa39eefa5bf2817bbbfa660b98f6b2017f6fdb6
+          else
+            bash deploy/test-user-systemd.sh "$1"
+          fi
       - name: Loopback peer benchmark harness with verified model
         timeout-minutes: 5
         run: |
