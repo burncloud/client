@@ -1,6 +1,7 @@
 """Optional SDK smoke tests against a running local instance. No remote keys needed."""
 
 import importlib.metadata
+import json
 import os
 import time
 from urllib.parse import urlparse
@@ -166,4 +167,40 @@ assert len(e.data[0].embedding) == 384
 em = client.embed(model=embedding_model, input="hello")
 stamp("ollama embedding", len(em.embeddings[0]))
 assert len(em.embeddings[0]) == 384
+# The runtime constrains function requests but never executes them. Force a
+# single empty-argument function so this exercises the protocol, not a model's
+# learned tool selection accuracy.
+tool = {"type": "function", "function": {"name": "ping",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}}
+tool_message = [{"role": "user", "content": "call ping"}]
+call = api.chat.completions.create(model=model, messages=tool_message,
+    temperature=0, max_tokens=64, tools=[tool], tool_choice="required")
+assert call.choices[0].finish_reason == "tool_calls"
+calls = call.choices[0].message.tool_calls
+assert len(calls) == 1 and calls[0].type == "function"
+assert calls[0].function.name == "ping" and json.loads(calls[0].function.arguments) == {}
+stamp("openai required function", calls[0].function.name)
+tool_events = list(api.chat.completions.create(model=model, messages=tool_message,
+    temperature=0, max_tokens=64, tools=[tool], tool_choice="required",
+    stream=True, stream_options={"include_usage": True}))
+stream_calls = [c for e in tool_events for ch in e.choices for c in (ch.delta.tool_calls or [])]
+assert stream_calls and all(c.index == 0 for c in stream_calls)
+assert "".join(c.function.name or "" for c in stream_calls if c.function) == "ping"
+assert json.loads("".join(c.function.arguments or "" for c in stream_calls if c.function)) == {}
+assert any(ch.finish_reason == "tool_calls" for e in tool_events for ch in e.choices)
+assert tool_events[-1].usage.total_tokens > 0
+stamp("openai streamed function", len(tool_events))
+schema = {"type":"object","properties":{"answer":{"enum":["Paris","Tokyo"]}},
+          "required":["answer"],"additionalProperties":False}
+o = client.generate(model, prompt="Name a capital city", format=schema,
+                    options={"num_predict": 32, "temperature": 0, "num_thread": 1})
+value = json.loads(o.response)
+assert set(value) == {"answer"} and value["answer"] in ("Paris", "Tokyo")
+stamp("ollama schema", value)
+o = api.chat.completions.create(model=model, messages=[{"role":"user","content":"Name a capital city"}],
+    temperature=0, max_tokens=32, response_format={"type":"json_schema",
+      "json_schema":{"name":"capital","strict":True,"schema":schema}})
+value = json.loads(o.choices[0].message.content)
+assert set(value) == {"answer"} and value["answer"] in ("Paris", "Tokyo")
+stamp("openai schema", value)
 stamp("ALL PASSED")

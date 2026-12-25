@@ -49,6 +49,9 @@ def main():
         assert (root / "scripts/verify-cpu-abi.py").read_bytes() == Path("scripts/verify-cpu-abi.py").read_bytes()
         assert (root / "scripts/test-runtime-resilience.py").read_bytes() == Path("scripts/test-runtime-resilience.py").read_bytes()
         assert (root / "scripts/test-cpu-isa.py").read_bytes() == Path("scripts/test-cpu-isa.py").read_bytes()
+        assert (root / "scripts/check_sdks.py").read_bytes() == Path("scripts/check_sdks.py").read_bytes()
+        assert (root / "scripts/test-sdk-acceptance.py").read_bytes() == Path("scripts/test-sdk-acceptance.py").read_bytes()
+        assert (root / "scripts/requirements-sdk-linux-x86_64-py312.txt").read_bytes() == Path("scripts/requirements-sdk-linux-x86_64-py312.txt").read_bytes()
         print(f"Package {version} verified: {binary_sha}")
 
 

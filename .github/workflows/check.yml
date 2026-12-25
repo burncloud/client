@@ -149,6 +149,13 @@ jobs:
           print("PASS actual extracted candidate, clean Jammy userspace, network disabled, Paris and 384 finite dims")
           PY
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-cpu-isa.py" --qemu "$(command -v qemu-x86_64-static)" --binary "$candidate" --embed "$temporary/embed.gguf"
+          # Test actual external client protocols with hash-locked wheels,
+          # in a separate venv; local fixture requests cannot use remote keys.
+          python3 -c 'import sys; assert sys.version_info[:2] == (3,12), sys.version'
+          python3 -m venv "$temporary/sdk-venv"
+          "$temporary/sdk-venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r "$temporary/$(basename "$1" .tar.gz)/scripts/requirements-sdk-linux-x86_64-py312.txt"
+          "$temporary/sdk-venv/bin/python" -m pip check
+          "$temporary/sdk-venv/bin/python" "$temporary/$(basename "$1" .tar.gz)/scripts/test-sdk-acceptance.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           "$temporary/venv/bin/python" scripts/test-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
       - name: Verify candidate manifest and artifact layout
