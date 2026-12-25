@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "inference")]
+mod admission;
 mod api;
 mod cli;
 #[cfg(feature = "inference")]

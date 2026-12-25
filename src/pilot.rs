@@ -319,6 +319,21 @@ impl Pilot {
                 && r["gpu_offload_supported"] == false,
             "not a CPU-only inference node"
         );
+        // The owner can stop intake while the process remains alive. This
+        // version requires an explicit admission response, never infers
+        // admission from runtime liveness or an unsupported endpoint.
+        let admission = response_json(
+            self.client
+                .get(node.join("api/admission")?)
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await?,
+        )
+        .await?;
+        ensure!(
+            admission["state"]["accepting_new_work"] == true,
+            "owner has closed node intake or admission state is unknown"
+        );
         let r = response_json(
             self.client
                 .post(node.join("api/verify")?)
