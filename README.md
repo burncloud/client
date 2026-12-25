@@ -51,6 +51,23 @@ BURNCLOUD_REGISTRY=off BURNCLOUD_P2P=off ./burncloud serve
 
 若 11434 已占用，在两个终端都先设置 `export BURNCLOUD_HOST=127.0.0.1:11435`，网页同步切换端口。客户端忽略 `OLLAMA_HOST`，发送管理、文件和推理请求之前会检查 `/api/runtime`。旧版服务需同步升级。这项检查用于识别误连，不能替代身份认证。
 
+### 智能入门部署（候选）
+
+在本机运行 `burncloud hardware`（别名 `burncloud recommend`，可加 `--json`），无需打开模型、启动服务或连接网络，观察 CPU、Linux 内存/可见 cgroup 限额、NVIDIA 显存及已知架构，显示保守资源估算。运行服务后 `GET /api/recommendations` 额外使用该服务的后端能力。缺失遥测或多卡/可见设备映射不确定时，不自动推荐 GPU。观测不等于内存预留、模型必然适配或 GPU 实际运行。
+
+首批仅提供两份已真实烟测的固定 F16 GGUF：SmolLM2 135M（文本）与 all-MiniLM-L6-v2（向量）。明确执行 quick-deploy 才会安装或使用固定 SHA-256 权重；已安装同名不同摘要时拒绝覆盖。选择 `--file` 使用准确匹配的本地文件，不联系仓库或 P2P。
+
+```sh
+burncloud hardware --json
+burncloud serve
+# 在第二个终端：明确授权下载固定权重并完成校验、预热及真实测试推理
+burncloud quick-deploy chat-small --compute auto --json
+# 或本地固定 GGUF，明确使用 CPU
+burncloud quick-deploy embedding-small --file ./all-minilm.gguf --compute cpu --json
+```
+
+`auto` 只在实际启动的后端报告支持 GPU、单张可识别目标架构且估算内存充足时请求显式 GPU 层；否则保守使用 CPU。资源条件在下载后重新检查，变化时停止而非静默改变选择。输出 `ready` 需要真实固定文本/384维向量烟测及驻留摘要确认，`compute_requested` 只是请求后端；`actual_gpu_placement_verified` 为 false，真实 GPU 验收仍需单独物理遥测。这个小型目录不是完整模型市场，也不保证更大模型/业务负载的显存、磁盘、速度或 SLA。
+
 ### 从网络安装
 
 服务可在 `BURNCLOUD_REGISTRY=off` 下直接下载指定文件。HTTPS 下载必须提供可信 SHA-256。不要将敏感的签名 URL 写入命令历史或公开日志。直接 URL 和节点凭证两种方式只安装单文件权重。使用 P2P 时须在启动服务时启用节点功能，默认值为 `direct`。
@@ -147,7 +164,7 @@ curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/js
 
 | 用途 | 路由 | 当前范围 |
 | --- | --- | --- |
-| 服务状态 | GET /、/api/runtime、/api/version、/api/tags、/api/ps | 运行时标识、版本、已安装和驻留模型 |
+| 服务状态 | GET /、/api/runtime、/api/version、/api/tags、/api/ps、/api/recommendations | 运行时标识、版本、已安装和驻留模型、只读硬件观测及保守入门模型估算 |
 | 文本 | POST /api/chat、/api/generate | 多轮消息、流式输出、raw、停止词、JSON 和部分 JSON Schema、计时、预热与卸载 |
 | 向量 | POST /api/embed、/api/embeddings | 单条或批量文本、截断、归一化、可选维度 |
 | 本地部署 | POST /api/import?model=名称&sha256=摘要、/api/verify | 前者上传 GGUF 原始字节，摘要可选，拒绝重名。后者传入 JSON 的 model 字段，返回 SHA-256 和大小 |

@@ -180,6 +180,7 @@ jobs:
             --receiver "$temporary/$(basename "$1" .tar.gz)/scripts/benchmark-peer-receiver.py" \
             --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-peer-evidence"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
+          python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
       - name: Verify candidate manifest and artifact layout
         run: |
           set -- dist/burncloud-node-*-linux-x86_64.tar.gz

@@ -5,7 +5,7 @@ use super::{
     transfer, url,
 };
 use anyhow::{Context, Result, ensure};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::{
@@ -123,7 +123,20 @@ async fn install_file(
     model: &str,
     path: &Path,
 ) -> Result<(Verified, &'static str)> {
+    install_file_pinned(client, model, path, None).await
+}
+
+async fn install_file_pinned(
+    client: &Client,
+    model: &str,
+    path: &Path,
+    expected: Option<&str>,
+) -> Result<(Verified, &'static str)> {
     let mut weight = LocalWeight::open(path).await?;
+    ensure!(
+        expected.is_none_or(|digest| weight.digest == digest),
+        "local GGUF does not match the pinned starter SHA-256"
+    );
     if let Some(existing) = verify(client, model).await? {
         ensure!(
             existing.digest == weight.digest,
@@ -183,16 +196,30 @@ pub(super) async fn prepare_input(
     Ok(info)
 }
 
-async fn preload(client: &Client, name: &str, digest: &str, keep_alive: Value) -> Result<String> {
-    let loaded = send_json(client.post(url("generate")).json(&json!({
+async fn preload(
+    client: &Client,
+    name: &str,
+    digest: &str,
+    keep_alive: Value,
+    num_gpu: Option<i32>,
+) -> Result<String> {
+    let mut request = json!({
         "model":name,"expected_digest":digest,"prompt":"","keep_alive":keep_alive,"stream":false
-    })))
-    .await
-    .context("preload failed. For storage-only nodes use --verify-only")?;
+    });
+    if let Some(layers) = num_gpu {
+        request["options"] = json!({"num_gpu":layers});
+    }
+    let loaded = send_json(client.post(url("generate")).json(&request))
+        .await
+        .context("preload failed. For storage-only nodes use --verify-only")?;
     ensure!(
         loaded["model"] == name && loaded["done"] == true && loaded["done_reason"] == "load",
         "daemon did not confirm loading {name}"
     );
+    resident_expiry(client, name, digest).await
+}
+
+async fn resident_expiry(client: &Client, name: &str, digest: &str) -> Result<String> {
     // Require the named weight to be resident. An unrelated alias may share
     // the digest, and a concurrent request may already have evicted this job.
     let state = send_json(client.get(url("ps"))).await?;
@@ -273,6 +300,7 @@ impl Deploy {
                 &model,
                 &verified.digest,
                 self.keep_alive.unwrap_or_else(|| json!("5m")),
+                None,
             )
             .await?;
             result["expires_at"] = json!(expiry);
@@ -294,6 +322,170 @@ impl Deploy {
             );
             if let Some(until) = result["expires_at"].as_str() {
                 println!("loaded until {until}");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Starter {
+    ChatSmall,
+    EmbeddingSmall,
+}
+
+impl Starter {
+    fn profile(self) -> crate::hardware::Profile {
+        let id = match self {
+            Self::ChatSmall => "chat-small",
+            Self::EmbeddingSmall => "embedding-small",
+        };
+        crate::hardware::profile(id).expect("fixed starter profile")
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RequestedCompute {
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Runs a pinned starter's real test inference. Network downloads occur only on explicit invocation; --file stays offline. GPU choice is a requested backend, not measured GPU utilization."
+)]
+pub(super) struct QuickDeploy {
+    /// Choose a curated, previously smoke-tested GGUF starter
+    #[arg(value_enum)]
+    profile: Starter,
+    /// Optionally use an exact matching GGUF from disk, without network downloads
+    #[arg(long, value_name = "GGUF")]
+    file: Option<PathBuf>,
+    /// Prefer observed suitable GPU; CPU can be explicitly selected
+    #[arg(long, value_enum, default_value = "auto")]
+    compute: RequestedCompute,
+    /// Print only the machine-readable result
+    #[arg(long)]
+    json: bool,
+}
+
+async fn choose_compute(
+    client: &Client,
+    profile: crate::hardware::Profile,
+    requested: RequestedCompute,
+) -> Result<i32> {
+    let report = send_json(client.get(url("recommendations"))).await?;
+    let candidate = report["profiles"]
+        .as_array()
+        .context("server did not provide starter recommendations")?
+        .iter()
+        .find(|r| r["id"] == profile.id)
+        .context("starter recommendation missing")?;
+    ensure!(
+        candidate["sha256"] == profile.sha256
+            && candidate["bytes"] == profile.bytes
+            && candidate["model"] == profile.model,
+        "server starter profile differs from the pinned client profile"
+    );
+    let cpu = candidate["cpu_eligible"] == true;
+    let gpu = candidate["gpu_eligible"] == true;
+    match requested {
+        RequestedCompute::Auto if gpu && cpu => Ok(10000),
+        RequestedCompute::Auto | RequestedCompute::Cpu if cpu => Ok(0),
+        RequestedCompute::Gpu if gpu && cpu => Ok(10000),
+        _ => anyhow::bail!(
+            "requested backend lacks conservative observed headroom or capability; run burncloud hardware and check the server"
+        ),
+    }
+}
+
+impl QuickDeploy {
+    pub(super) async fn execute(self, client: &Client) -> Result<()> {
+        let profile = self.profile.profile();
+        let digest = profile.digest();
+        let layers = choose_compute(client, profile, self.compute).await?;
+        let (verified, source) = if let Some(path) = self.file {
+            install_file_pinned(client, profile.model, &path, Some(&digest)).await?
+        } else if let Some(local) = verify(client, profile.model).await? {
+            (local, "local")
+        } else {
+            let request = super::direct_request(profile.model, &profile.url(), profile.sha256)?;
+            transfer(client, "pull", request).await?;
+            (
+                verify(client, profile.model)
+                    .await?
+                    .context("missing starter after download")?,
+                "pinned-url",
+            )
+        };
+        ensure!(
+            verified.digest == digest && verified.size == profile.bytes,
+            "starter name refers to different weights; refusing to replace or preload"
+        );
+        // Re-probe after a possibly long network transfer. Never silently
+        // change the selected placement if available resources changed.
+        ensure!(
+            choose_compute(client, profile, self.compute).await? == layers,
+            "recommended compute placement changed during installation"
+        );
+        preload(client, profile.model, &digest, json!("5m"), Some(layers)).await?;
+        let options = json!({"num_gpu":layers,"num_ctx":2048,"temperature":0,"num_predict":16});
+        let inference = if profile.purpose == "chat" {
+            let result=send_json(client.post(url("generate")).json(&json!({
+                "model":profile.model,"expected_digest":digest,"prompt":"What is the capital of France?",
+                "stream":false,"keep_alive":"5m","options":options
+            }))).await?;
+            ensure!(
+                result["done"] == true
+                    && result["eval_count"].as_u64().is_some_and(|n| n > 0)
+                    && result["response"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("Paris")),
+                "starter text smoke check failed"
+            );
+            json!({"kind":"text","generated_tokens":result["eval_count"],"real_result":true})
+        } else {
+            let result = send_json(client.post(url("embed")).json(&json!({
+                "model":profile.model,"expected_digest":digest,"input":"hello world",
+                "keep_alive":"5m","options":options
+            })))
+            .await?;
+            let vector = result["embeddings"]
+                .as_array()
+                .and_then(|rows| rows.first())
+                .and_then(Value::as_array)
+                .context("missing starter embedding")?;
+            ensure!(
+                vector.len() == 384
+                    && vector
+                        .iter()
+                        .all(|v| v.as_f64().is_some_and(f64::is_finite)),
+                "starter embedding smoke check failed"
+            );
+            json!({"kind":"embedding","dimensions":vector.len(),"real_result":true})
+        };
+        let expiry = resident_expiry(client, profile.model, &digest).await?;
+        let result = json!({
+            "profile":profile.id,"model":profile.model,"digest":digest,"size":verified.size,
+            "source":source,"status":"ready","verified":true,"real_inference":inference,
+            "compute_requested":if layers==0 {"cpu"} else {"gpu"},"num_gpu_requested":layers,
+            "actual_gpu_placement_verified":false,"expires_at":expiry
+        });
+        if self.json {
+            println!("{}", serde_json::to_string(&result)?);
+        } else {
+            println!(
+                "ready: {} ({}), verified real {} inference; requested {}",
+                profile.model,
+                size(verified.size),
+                profile.purpose,
+                result["compute_requested"]
+            );
+            if layers > 0 {
+                println!(
+                    "GPU placement is not measured by this command; run physical GPU acceptance for evidence."
+                );
             }
         }
         Ok(())

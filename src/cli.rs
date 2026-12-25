@@ -31,6 +31,14 @@ enum Command {
     Serve,
     /// Check this executable’s inference CPU requirements without opening a model or server
     CheckCpu,
+    /// Observe local hardware and recommend pinned starter models without a server
+    #[command(visible_alias = "recommend")]
+    Hardware {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install, verify, preload and run a real smoke inference with a pinned starter
+    QuickDeploy(deploy::QuickDeploy),
     /// Run a local GGUF directly in this process. No server, store or network
     #[cfg(feature = "inference")]
     Infer(crate::direct::Infer),
@@ -206,6 +214,52 @@ pub async fn run() -> Result<()> {
         );
         return Ok(());
     }
+    if let Command::Hardware { json } = command {
+        let report = crate::hardware::snapshot(None).await;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!(
+                "{} {} | logical CPUs: {} | observed available memory: {}",
+                report.hardware.os,
+                report.hardware.architecture,
+                report
+                    .hardware
+                    .logical_cpus
+                    .map_or_else(|| "unknown".into(), |n| n.to_string()),
+                report
+                    .hardware
+                    .memory_available_bytes
+                    .map_or_else(|| "unknown".into(), size)
+            );
+            println!("GPU observation: {}", report.hardware.gpu_observation);
+            for gpu in &report.hardware.gpus {
+                println!(
+                    "  {}: {} | free {}/{} | CC {}",
+                    gpu.index,
+                    gpu.name,
+                    size(gpu.free_bytes),
+                    size(gpu.total_bytes),
+                    gpu.compute_capability
+                );
+            }
+            for p in &report.profiles {
+                println!(
+                    "{}  {}  {}  {:?}  {}",
+                    p.profile.id,
+                    p.profile.parameter_size,
+                    p.profile.quantization,
+                    p.compute,
+                    p.reason
+                );
+            }
+            println!(
+                "{}; use a running server to select a backend.",
+                report.scope
+            );
+        }
+        return Ok(());
+    }
     if matches!(command, Command::Serve) {
         return crate::serve().await;
     }
@@ -248,10 +302,11 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
     match command {
         #[cfg(feature = "inference")]
         Command::Infer(_) => unreachable!(),
-        Command::Serve | Command::CheckCpu => unreachable!(),
+        Command::Serve | Command::CheckCpu | Command::Hardware { .. } => unreachable!(),
         Command::Create { model, file } => create(client, &model, &file).await?,
         Command::Run(args) => run_model(client, args).await?,
         Command::Deploy(args) => args.execute(client).await?,
+        Command::QuickDeploy(args) => args.execute(client).await?,
         Command::Embed { model, file, input } => {
             let text = prompt(&input)?;
             ensure!(!text.is_empty(), "supply text as an argument or on stdin");
