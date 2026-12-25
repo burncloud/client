@@ -124,6 +124,9 @@ async fn http_boundaries_and_cli() -> Result<()> {
     assert_eq!(runtime["runtime"], "burncloud-node");
     assert_eq!(runtime["product"], "BurnCloud Node");
     assert_eq!(runtime["version"], env!("CARGO_PKG_VERSION"));
+    assert!(runtime["gpu_offload_supported"].is_boolean());
+    #[cfg(not(feature = "inference"))]
+    assert_eq!(runtime["gpu_offload_supported"], false);
     let ui = s.client.get(format!("{}/ui", s.url)).send().await?;
     assert!(ui.text().await?.contains("<title>BurnCloud Node</title>"));
     let url = format!("{}/api/show", s.url);
@@ -188,6 +191,70 @@ async fn real_models() -> Result<()> {
         );
         std::fs::write(s.root.path().join("Modelfile"), file)?;
         s.cli(&["create", name]).await?;
+    }
+    let runtime = s
+        .client
+        .get(format!("{}/api/runtime", s.url))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    if runtime["gpu_offload_supported"] == false {
+        for (path, body) in [
+            (
+                "/api/generate",
+                json!({"model":"demo","prompt":"Hello","stream":false,"options":{"num_gpu":1}}),
+            ),
+            (
+                "/api/generate",
+                json!({"model":"demo","prompt":"Hello","stream":true,"options":{"num_gpu":1}}),
+            ),
+            (
+                "/api/generate",
+                json!({"model":"demo","stream":false,"options":{"num_gpu":1}}),
+            ),
+            (
+                "/api/embed",
+                json!({"model":"vector","input":"hello","options":{"num_gpu":1}}),
+            ),
+        ] {
+            let rejected = s
+                .client
+                .post(format!("{}{path}", s.url))
+                .json(&body)
+                .send()
+                .await?;
+            assert_eq!(rejected.status(), 400);
+            assert!(
+                rejected.json::<Value>().await?["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("GPU offload is unavailable")
+            );
+        }
+        assert_eq!(s.models().await?["models"], json!([]));
+        let cpu = s.post("/api/generate",json!({"model":"demo","prompt":"Hello","stream":false,"options":{"num_gpu":0,"num_predict":4}})).await?;
+        assert_eq!(cpu["done"], true);
+        assert!(cpu["eval_count"].as_u64().unwrap() > 0);
+        assert_eq!(s.models().await?["models"][0]["size_vram"], 0);
+        let before_rejection = s.models().await?;
+        let rejected = s
+            .client
+            .post(format!("{}/api/generate", s.url))
+            .json(&json!({"model":"demo","prompt":"Hello","stream":false,"options":{"num_gpu":1}}))
+            .send()
+            .await?;
+        assert_eq!(rejected.status(), 400);
+        assert_eq!(s.models().await?, before_rejection);
+
+        let unloaded = s
+            .post(
+                "/api/generate",
+                json!({"model":"demo","keep_alive":0,"stream":false,"options":{"num_gpu":1}}),
+            )
+            .await?;
+        assert_eq!(unloaded["done_reason"], "unload");
+        assert_eq!(s.models().await?["models"], json!([]));
     }
     // The manifest must still identify the exact weight verified by deploy.
     let verified = s.post("/api/verify", json!({"model":"demo"})).await?;

@@ -26,6 +26,10 @@ pub struct App {
 }
 
 pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Router {
+    #[cfg(feature = "inference")]
+    let gpu_offload_supported = engine.supports_gpu_offload();
+    #[cfg(not(feature = "inference"))]
+    let gpu_offload_supported = false;
     let mut app = Router::new()
         .route("/", get(|| async { "BurnCloud Node is running" }))
         .route("/ui", get(ui))
@@ -36,11 +40,9 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
         )
         .route(
             "/api/runtime",
-            get(|| async {
-                Json(
-                    json!({"runtime":"burncloud-node","product":"BurnCloud Node","version":env!("CARGO_PKG_VERSION"),
-                "inference":cfg!(feature="inference")}),
-                )
+            get(move || async move {
+                Json(json!({"runtime":"burncloud-node","product":"BurnCloud Node","version":env!("CARGO_PKG_VERSION"),
+                "inference":cfg!(feature="inference"),"gpu_offload_supported":gpu_offload_supported}))
             }),
         )
         .route("/api/tags", get(list))

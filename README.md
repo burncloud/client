@@ -77,7 +77,7 @@ cargo build --locked --release
 
 第二个终端在项目根目录执行 `export PATH="$PWD/target/release:$PATH"`，即可使用下面的 `burncloud` 命令。也可通过 `cargo install --locked --path .` 安装到 Cargo 的二进制目录。
 
-默认构建适用于 Linux CPU。可按环境选择 `--features cuda`、`--features metal`、`--features vulkan` 或 `--features rocm`。需要匹配的编译工具链和驱动。这些后端未实测。构建时内存不足可设置 `CMAKE_BUILD_PARALLEL_LEVEL=2` 和 `CARGO_BUILD_JOBS=2`。
+默认构建适用于 Linux CPU。/api/runtime 中 gpu_offload_supported 表示启动时引擎报告的后端能力，不等于 GPU 实测通过或实际显存占用。显式 options.num_gpu > 0 而引擎不支持 GPU offload 时，推理或预加载必须返回明确错误，不会静默降为 CPU。num_gpu=0 明确使用 CPU，默认 -1 自动选择可用后端。可按环境选择 `--features cuda`、`--features metal`、`--features vulkan` 或 `--features rocm`。需要匹配的编译工具链和驱动。这些后端未实测。构建时内存不足可设置 `CMAKE_BUILD_PARALLEL_LEVEL=2` 和 `CARGO_BUILD_JOBS=2`。
 
 只部署存储和传输节点时，可用 `cargo build --release --locked --no-default-features` 跳过 llama.cpp。该程序支持导入、拉取、分享和接收，无法生成文本或向量。两个构建方式输出同名可执行文件，需并存时请指定不同的 `--target-dir`。
 
