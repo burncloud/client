@@ -43,6 +43,7 @@ def main():
         historical = root / "docs/measurements-0.2.0.json"
         assert json.loads(historical.read_text())["version"] == "0.2.0"
         assert not (root / "docs/measurements.json").exists()
+        assert (root / "scripts/benchmark-peer-receiver.py").read_bytes() == Path("scripts/benchmark-peer-receiver.py").read_bytes()
         print(f"Package {version} verified: {binary_sha}")
 
 

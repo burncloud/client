@@ -47,6 +47,15 @@ jobs:
       - name: Real systemd user-manager smoke (hosted VM)
         timeout-minutes: 8
         run: bash deploy/test-user-systemd.sh dist/burncloud-node-*-linux-x86_64.tar.gz
+      - name: Loopback peer benchmark harness with verified model
+        timeout-minutes: 5
+        run: |
+          fixture=$(mktemp "${RUNNER_TEMP}/all-minilm.XXXXXXXX.gguf")
+          trap 'rm -f -- "$fixture"' EXIT
+          pin=797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662
+          curl -fLsS --retry 2 --max-time 180 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$pin" -o "$fixture"
+          printf '%s  %s\n' "$pin" "$fixture" | sha256sum -c
+          python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$fixture" --sha256 "$pin"
       - uses: actions/upload-artifact@v4
         with:
           name: burncloud-node-linux-x86_64
