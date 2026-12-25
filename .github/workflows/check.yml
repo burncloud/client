@@ -27,23 +27,25 @@ jobs:
       contents: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: "3"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install native build requirements
+      - name: Prepare pinned Jammy build and clean runtime containers
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake g++ clang libclang-dev
-          rustup toolchain install 1.92.0 --profile minimal --component clippy,rustfmt
-          rustup override set 1.92.0
-      - run: cargo build --locked --release
-      - run: cargo clippy --locked --release --all-targets -- -D warnings
-      - run: cargo test --locked --release -- --test-threads=1
-      - run: cargo doc --locked --release --no-deps
+          docker build --platform linux/amd64 --target builder --tag burncloud-node-build:jammy deploy/portable-build
+          docker build --platform linux/amd64 --target runtime --tag burncloud-node-runtime:jammy deploy/portable-build
+          bash scripts/run-portable-build.sh rustc --version
+          docker run --rm --pull never --network none burncloud-node-runtime:jammy ldd --version
+      - run: bash scripts/run-portable-build.sh cargo build --locked --release
+      - run: bash scripts/run-portable-build.sh cargo clippy --locked --release --all-targets -- -D warnings
+      - run: bash scripts/run-portable-build.sh cargo test --locked --release -- --test-threads=1
+      - run: bash scripts/run-portable-build.sh cargo doc --locked --release --no-deps
+      - name: Require portable ELF ABI ceilings on the actual built candidate
+        run: python3 scripts/verify-cpu-abi.py --binary target/release/burncloud
       - run: python3 deploy/test-user.py target/release/burncloud
       - run: bash scripts/package-linux.sh
       - run: python3 scripts/test-package.py target/release/burncloud dist/burncloud-node-*-linux-x86_64.tar.gz
@@ -91,8 +93,8 @@ jobs:
           package="$temporary/$(basename "$1" .tar.gz)"
           cmp "$package/burncloud" target/release/burncloud
           python3 scripts/test-benchmark-sender.py --binary "$package/burncloud" --sender "$package/scripts/benchmark-peer-sender.py" --receiver "$package/scripts/benchmark-peer-receiver.py" --fixture "$fixture" --sha256 "$pin"
-      - name: Real offline browser and runtime resilience of extracted CPU candidate
-        timeout-minutes: 10
+      - name: Actual clean Jammy inference, browser and resilience of extracted CPU candidate
+        timeout-minutes: 12
         run: |
           temporary=$(mktemp -d "${RUNNER_TEMP}/burncloud-ui.XXXXXXXX")
           trap 'rm -rf -- "$temporary"' EXIT
@@ -110,6 +112,23 @@ jobs:
           tar -xzf "$1" -C "$temporary"
           candidate="$temporary/$(basename "$1" .tar.gz)/burncloud"
           cmp "$candidate" target/release/burncloud
+          # Run the exact extracted binary in a clean Ubuntu 22.04 userspace
+          # with the network disabled, not just in the build image.
+          image=burncloud-node-runtime:jammy
+          binary="/candidate/$(basename "$1" .tar.gz)/burncloud"
+          docker_run=(docker run --rm --pull never --network none --platform linux/amd64 --user "$(id -u):$(id -g)" --mount "type=bind,source=$temporary,target=/candidate,readonly" --env HOME=/tmp "$image")
+          "${docker_run[@]}" "$binary" --version
+          "${docker_run[@]}" "$binary" infer /candidate/chat.gguf "What is the capital of France?" --num-predict 12 --sha256 "$chat_pin" --json > "$temporary/jammy-text.json"
+          "${docker_run[@]}" "$binary" infer /candidate/embed.gguf "hello world" --embed --sha256 "$embed_pin" --json > "$temporary/jammy-embed.json"
+          python3 - "$temporary/jammy-text.json" "$temporary/jammy-embed.json" <<'PY'
+          import json, math, sys
+          text = json.load(open(sys.argv[1]))
+          embed = json.load(open(sys.argv[2]))
+          assert "Paris" in text["response"] and text["eval_count"] > 0
+          assert len(embed["embeddings"]) == 1 and len(embed["embeddings"][0]) == 384
+          assert all(math.isfinite(x) for x in embed["embeddings"][0])
+          print("PASS actual extracted candidate, clean Jammy userspace, network disabled, Paris and 384 finite dims")
+          PY
           "$temporary/venv/bin/python" scripts/test-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
       - name: Verify candidate manifest and artifact layout
