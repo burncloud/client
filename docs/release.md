@@ -17,6 +17,12 @@ ZIP 必须恰好包含 tar、tar 的 SHA-256 文件与原 CI 的身份清单三�
 
 CPU 发行包的构建主机与目标用户空间分开：保留标准 GitHub-hosted Ubuntu 24.04 runner，使用固定 amd64 digest 的 Ubuntu 22.04 构建容器（Rust 1.92.0、独立固定官方工具链镜像）进行 release build/clippy/test/doc，避免旧 runner 镜像退役后影响。宿主检查目标 ELF 符号版本边界（GLIBC ≤ 2.35、GLIBCXX ≤ 3.4.29、CXXABI ≤ 1.3.13、拒绝私有或较新 DT_RELR ABI），并在仅装运行库的独立干净 Ubuntu 22.04 容器中以禁网方式对同一份解压程序实际生成文字与 384 维向量。随后在真实 Ubuntu 24.04 VM 运行 systemd 等验收。旧宿主的 GLIBC_2.38 失败不应以重装系统或本机编译结果掩盖。容器实测不是完整旧版 VM/systemd 或 CPU 指令集覆盖；其他发行版仍须验证实际主机。每次记录 exact binary SHA 与 ABI 结果。 Linux x86_64 优化推理包明确固定 SSE4.2/AVX/AVX2/FMA/F16C/BMI2，禁用 AVX-512、AMX；实际包在 QEMU 模拟旧 CPU 及逐项屏蔽指令集时应正常退出并报告缺失能力，Haswell 级模拟 CPU 实际 384 维向量推理应通过，文字推理仍在原生 CPU 与干净用户空间实测（模拟仅证明受限指令集行为，不代替物理 CPU 验收）。
 
+### CUDA 编译预检（不是 GPU 实测）
+
+独立的 `CUDA compile preflight (no GPU)` 工作流使用标准 Ubuntu 24.04 CPU runner、Rust 1.92 以及 NVIDIA 官方 CUDA 13.0.2 组件归档（固定 release manifest SHA-256 和各组件 SHA-256）。不安装驱动，不启动 GPU 候选程序，不发布 GPU 包；使用 `--features cuda` 实际编译/链接，明确生成并检查 SM100/SM103 两种原生 cubin，目标分别对应 B200/B300 类 Blackwell 设备。检查 ELF 的真实 NVIDIA 驱动依赖且无运行时 stub 搜索路径，并验证 CUDA 可执行文件不能以 CPU 包名发布。此预检只证明编译、链接和所列二进制架构存在，不证明模型推理、性能、显存、驱动兼容或多 GPU 实机。CUDA 驱动/库不随 CPU 压缩包分发。
+
+CPU 打包前使用 `readelf` 检查 ELF64 x86-64 及基础系统动态库白名单（`verify-cpu-abi.py --dependencies-only`）；拒绝 GPU 驱动和未知动态库、RPATH/RUNPATH。该步骤不执行待打包二进制，也不等同于便携 ABI 或运行验收，后续 CPU CI 仍单独验证 Jammy ABI 及真实推理。
+
 普通 Linux CPU CI 固定 Python 3.12 Linux x86_64 测试 wheel 的版本与 SHA-256（`scripts/requirements-sdk-linux-x86_64-py312.txt`），使用原包中的 `scripts/test-sdk-acceptance.py` 启动独立回环服务，真实导入固定两份 GGUF 并试跑 Ollama、OpenAI 和 Anthropic SDK。涵盖文字/流式、向量、强制函数请求及流式调用形状、JSON Schema、明确不支持功能的拒绝；不执行函数、无需外部 API 密钥，不等于全版本全功能兼容。测试用 Python 依赖不属于 Rust 运行时。
 
 普通 Linux CPU CI 还使用 Python Playwright 1.62.0 与宿主机 Chromium/Chrome，对解压后的同一份候选程序在隔离浏览器和模型目录运行 `scripts/test-ui.py`。它验证真实固定 GGUF 的导入、错误摘要拒绝、预加载、文字/384 维向量、主题语言与历史、本机离线状态和窄屏布局；390px 模拟窗口不是 iOS Safari 真机。源码开发可传入已校验的两份测试权重与 Chromium 可执行路径重跑脚本，运行程序本身不需要 Python 或浏览器开发依赖。
