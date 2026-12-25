@@ -334,6 +334,28 @@ async fn two_senders_cli_and_revocation_survive_restart() -> Result<()> {
     assert_eq!(stats["last"]["peer_bytes"], data.len());
     assert_eq!(stats["last"]["origin_bytes"], 0);
     assert_eq!(stats["last"]["peers"], 2);
+    let sources = stats["last"]["sources"].as_array().unwrap();
+    let mut total = 0;
+    for source in sources {
+        let bytes = source["bytes"].as_u64().unwrap();
+        let samples = &source["sampled_route_bytes"];
+        let sampled_total = ["direct", "relay", "unknown"]
+            .iter()
+            .map(|key| samples[*key].as_u64().unwrap())
+            .sum::<u64>();
+        assert_eq!(sampled_total, bytes);
+        assert_eq!(samples["relay"], 0, "direct-only run observed relay");
+        assert!(matches!(
+            source["route"].as_str(),
+            Some("direct" | "unknown")
+        ));
+        assert!(matches!(
+            source["last_route"].as_str(),
+            Some("direct" | "unknown")
+        ));
+        total += bytes;
+    }
+    assert_eq!(total, data.len() as u64);
     assert_eq!(stats["shares"], json!([]));
     let mut sent = 0;
     for server in [&first, &second] {

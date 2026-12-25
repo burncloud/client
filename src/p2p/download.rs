@@ -296,9 +296,7 @@ impl PieceJob<'_> {
                     match &self.sources[src] {
                         Source::Seed { peer, id, .. } => {
                             self.shared.stats.downloaded.fetch_add(n, Ordering::Relaxed);
-                            let source = p.sources.entry(id.clone()).or_default();
-                            source.0 = peer.route();
-                            source.1 += n;
+                            p.record_peer(id.clone(), &peer.route(), n);
                         }
                         Source::Registry(_) => p.origin += n,
                     }

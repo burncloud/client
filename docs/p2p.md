@@ -107,7 +107,7 @@ HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 1
 | POST /api/p2p/fetch | model、tickets 数组，可选 replace、stream | 只从凭证所列节点下载并安装 |
 | POST /api/pull | model，可选 tickets 数组、p2p、stream | 默认尝试匹配节点，p2p 为 false 时仅使用仓库 |
 
-`stream` 默认打开，逐行返回 JSON，客户端须检查末条 success 或 error。状态中的 `peer_bytes`、`origin_bytes`、`reused_bytes` 分别表示有效节点字节、有效仓库分片字节、已复用字节。`completed` 为三者之和。`sources` 只计有效贡献，含节点 ID、路由和字节数。`speed_bps` 以本次任务经过时间计算平均有效字节/秒。`retries` 记录失败，`hedges` 记录慢分片的额外请求。上传量表示进入发送流程的权重字节，不代表远端确认接收。累计计数重启归零。
+`stream` 默认打开，逐行返回 JSON，客户端须检查末条 success 或 error。状态中的 `peer_bytes`、`origin_bytes`、`reused_bytes` 分别表示有效节点字节、有效仓库分片字节、已复用字节。`completed` 为三者之和。`sources` 只计已验证、首次写入的有效贡献，含节点 ID、总有效字节 `bytes`、所有完成时路由采样的汇总 `route`（仅观察到直连 `direct`、仅观察到中继 `relay`、两者均见 `mixed`、存在无法识别的采样且未同时确认两种路径 `unknown`）、最后一次采样 `last_route`，及按完成时采样归类的有效字节 `sampled_route_bytes`（直连、中继、未知三项合计等于 `bytes`）。这些不是实际链路字节计量：一个分片传输中途可能切换路径，或者采样时无法获取当前路径。公网测速不能把最后一次采样标签或这些归类字节当作实际直连/中继流量证据。`speed_bps` 以本次任务经过时间计算平均有效字节/秒。`retries` 记录失败，`hedges` 记录慢分片的额外请求。上传量表示进入发送流程的权重字节，不代表远端确认接收。累计计数重启归零。
 
 `last` 只记录最近一次分片任务，不包括随后可能发生的普通仓库回退和模型清单写入。请以命令退出码或 API 最终响应判断安装是否成功。
 
