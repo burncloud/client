@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -sm)" == "Linux x86_64" ]] || { echo 'Linux x86_64 required' >&2; exit 1; }
 binary="${1:-${CARGO_TARGET_DIR:-target}/release/burncloud}"
+# Inspect ELF dependencies before executing a supplied binary or creating dist.
+python3 scripts/verify-cpu-abi.py --binary "$binary" --dependencies-only
 version=$("$binary" --version)
 [[ $version =~ ^burncloud[[:space:]]([0-9]+\.[0-9]+\.[0-9]+)$ ]] || exit 1
 package_version="${BASH_REMATCH[1]}"
