@@ -39,6 +39,9 @@ enum Command {
     },
     /// Install, verify, preload and run a real smoke inference with a pinned starter
     QuickDeploy(deploy::QuickDeploy),
+    /// Run or verify an explicitly authorized local, non-monetary sharing pilot
+    #[command(subcommand)]
+    Pilot(crate::pilot::PilotCommand),
     /// Run a local GGUF directly in this process. No server, store or network
     #[cfg(feature = "inference")]
     Infer(crate::direct::Infer),
@@ -260,6 +263,9 @@ pub async fn run() -> Result<()> {
         }
         return Ok(());
     }
+    if let Command::Pilot(args) = command {
+        return args.execute().await;
+    }
     if matches!(command, Command::Serve) {
         return crate::serve().await;
     }
@@ -302,7 +308,9 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
     match command {
         #[cfg(feature = "inference")]
         Command::Infer(_) => unreachable!(),
-        Command::Serve | Command::CheckCpu | Command::Hardware { .. } => unreachable!(),
+        Command::Serve | Command::CheckCpu | Command::Hardware { .. } | Command::Pilot(_) => {
+            unreachable!()
+        }
         Command::Create { model, file } => create(client, &model, &file).await?,
         Command::Run(args) => run_model(client, args).await?,
         Command::Deploy(args) => args.execute(client).await?,

@@ -68,6 +68,26 @@ burncloud quick-deploy embedding-small --file ./all-minilm.gguf --compute cpu --
 
 `auto` 只在实际启动的后端报告支持 GPU、单张可识别目标架构且估算内存充足时请求显式 GPU 层；否则保守使用 CPU。资源条件在下载后重新检查，变化时停止而非静默改变选择。输出 `ready` 需要真实固定文本/384维向量烟测及驻留摘要确认，`compute_requested` 只是请求后端；`actual_gpu_placement_verified` 为 false，真实 GPU 验收仍需单独物理遥测。这个小型目录不是完整模型市场，也不保证更大模型/业务负载的显存、磁盘、速度或 SLA。
 
+### 本地共享试点（非生产，固定合成任务）
+
+先使用两个独立模型目录与不同 loopback 端口启动 CPU Node，各自以相同权重完成 `quick-deploy chat-small --compute cpu --file ./chat.gguf`。随后使用：
+
+```sh
+burncloud pilot serve --authorized-nonproduction \
+  --node http://127.0.0.1:11434 --node http://127.0.0.1:11435 \
+  --sha256 f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57 \
+  --ledger ./synthetic-test.ndjson --listen 127.0.0.1:11436
+curl -fsS -H 'Content-Type: application/json' -H 'Idempotency-Key: test-1' \
+  -d '{"model":"burncloud-smollm2:135m","prompt":"What is the capital of France?","stream":false}' \
+  http://127.0.0.1:11436/api/generate
+curl -fsS http://127.0.0.1:11436/api/pilot/status
+# 将返回的 ledger.root 保存到独立位置后：
+burncloud pilot verify --ledger ./synthetic-test.ndjson --expected-root <已独立保留的root>
+```
+
+它只允许显式授权的 2–8 个 loopback CPU 节点及固定测试请求；每次请求前校验真实权重，轮询选择健康节点，只有推理前不可用才切换。推理结果不明时不重试、不记额度；每次进程内 ID 仅执行一次，账本同步写入，原文件不覆盖、不恢复。单并发、100 次尝试和 10,000 非货币测试额度有硬限制。额度由协调器观察的输入/输出 token 计量，只有成功的固定任务才记账；账本不保存原提示词或输出文本。验证必须使用独立保留的哈希根，重算整条历史仍无法匹配旧根。它不是正式 Router、跨主机共享网络、节点签名或公证、可兑换积分、支付产品，也不提供对同机恶意进程的认证；不要公开端口或用于真实客户数据。
+
+
 ### 从网络安装
 
 服务可在 `BURNCLOUD_REGISTRY=off` 下直接下载指定文件。HTTPS 下载必须提供可信 SHA-256。不要将敏感的签名 URL 写入命令历史或公开日志。直接 URL 和节点凭证两种方式只安装单文件权重。使用 P2P 时须在启动服务时启用节点功能，默认值为 `direct`。
