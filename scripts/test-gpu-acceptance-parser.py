@@ -3,6 +3,7 @@
 import runpy
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 m=runpy.run_path(str(Path(__file__).with_name('test-gpu-acceptance.py')))
 
@@ -37,6 +38,26 @@ class GPUAcceptanceEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):m['memory_for_pid'](f'222, {uuid}, N/A',222,uuid)
         with self.assertRaises(ValueError):m['memory_for_pid'](f'222, {uuid}, 1\n222, {uuid}, 2',222,uuid)
         self.assertEqual(m['sm_for_pid']('# gpu pid type sm mem\n0 111 C 99 90\n1 222 C 100 10\n0 222 C - -\n0 222 C 34 10',222,0),[34])
+
+    def test_selected_ada_or_blackwell_device_and_mig_boundary(self):
+        uuid='GPU-00000000-0000-0000-0000-000000000001'
+        device_info=m['device_info']
+        def check(cc, mig, expected):
+            def query(args):
+                self.assertIn('mig.mode.current', args[2])
+                self.assertEqual(args[:2], ['-i',uuid])
+                return f'{uuid}, 0, NVIDIA test, {cc}, 580.95.05, 24576, {mig}\n'
+            with patch.dict(device_info.__globals__, {'smi':query}):
+                return device_info(uuid,expected)
+        for cc,mig in [('8.9','[N/A]'),('8.9','Disabled'),('10.0','Disabled'),('10.3','Disabled')]:
+            with self.subTest(cc=cc,mig=mig):
+                observed=check(cc,mig,cc)
+                self.assertEqual(observed['compute_capability'],cc)
+                self.assertEqual(observed['mig_mode'],mig)
+                self.assertNotIn(uuid,str(observed))
+        for cc,mig,expected in [('8.9','Enabled','8.9'),('10.0','N/A','10.0'),('10.3','Enabled','10.3'),('8.9','[N/A]','10.0'),('8.6','Disabled','8.6')]:
+            with self.subTest(cc=cc,mig=mig,expected=expected),self.assertRaises(ValueError):
+                check(cc,mig,expected)
 
     def test_missing_or_ambiguous_backend_evidence(self):
         for log in ['', 'load_tensors: CUDA0 model buffer size = 244.5 MiB', 'offloaded 26/25 layers to GPU','offloaded 0/25 layers to GPU\noffloaded 25/25 layers to GPU']:

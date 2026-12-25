@@ -28,9 +28,9 @@ export CUDAToolkit_ROOT="$cuda_root"
 export PATH="$cuda_root/bin:$PATH"
 export CMAKE_CUDA_COMPILER="$cuda_root/bin/nvcc"
 export CMAKE_CUDA_HOST_COMPILER="$(command -v g++)"
-# Emit real native cubins for both data-center Blackwell targets, not native
-# auto-detection on a GPU-less runner or a generic PTX-only compilation.
-export CMAKE_CUDA_ARCHITECTURES='100-real;103-real'
+# Emit real native cubins for Ada (RTX 4090) and both data-center Blackwell
+# targets, not GPU auto-detection or generic PTX-only compilation.
+export CMAKE_CUDA_ARCHITECTURES='89-real;100-real;103-real'
 export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/cuda-compile}"
@@ -42,7 +42,10 @@ export GGML_NATIVE=OFF
 }
 printf 'COMPILE/LINK ONLY source=%s architecture targets=%s\n' "$(git rev-parse HEAD)" "$CMAKE_CUDA_ARCHITECTURES"
 nvcc --version
-nvcc --list-gpu-code | grep -E '^sm_(100|103)$'
+gpu_codes=$(nvcc --list-gpu-code)
+for arch in sm_89 sm_100 sm_103; do
+    grep -Fx "$arch" <<<"$gpu_codes"
+done
 df -h "$cuda_root" "$root"
 cargo build --locked --release --features cuda
 binary="$CARGO_TARGET_DIR/release/burncloud"
@@ -66,7 +69,7 @@ for line in caches[0].read_text().splitlines():
     actual[key] = rest.split("=", 1)[1]
 assert actual.get("GGML_CUDA") == "ON", actual.get("GGML_CUDA")
 assert actual.get("GGML_NATIVE") == "OFF", actual.get("GGML_NATIVE")
-assert actual.get("CMAKE_CUDA_ARCHITECTURES") == "100-real;103-real", actual.get("CMAKE_CUDA_ARCHITECTURES")
+assert actual.get("CMAKE_CUDA_ARCHITECTURES") == "89-real;100-real;103-real", actual.get("CMAKE_CUDA_ARCHITECTURES")
 assert Path(actual["CMAKE_CUDA_COMPILER"]).resolve() == Path(sys.argv[2]).resolve()
 for key in ("GGML_CUDA", "GGML_NATIVE", "CMAKE_CUDA_ARCHITECTURES", "CMAKE_CUDA_COMPILER"):
     print(f"{key}={actual[key]}")
@@ -82,7 +85,7 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 "$cuda_root/bin/cuobjdump" --list-elf "$binary" > "$tmp/cubins"
-for arch in sm_100 sm_103; do
+for arch in sm_89 sm_100 sm_103; do
     count=$(grep -c "$arch.cubin" "$tmp/cubins")
     printf '%s native cubin count: %s\n' "$arch" "$count"
     (( count > 0 ))
@@ -96,4 +99,4 @@ if bash scripts/package-linux.sh "$binary" "$tmp/cpu-package" > "$tmp/package.lo
 fi
 grep -F 'not a standalone CPU dependency set' "$tmp/package.log"
 [[ ! -e "$tmp/cpu-package" ]]
-echo 'PASS actual CUDA compile/link, both native cubins, CPU-package refusal; GPU runtime NOT TESTED, no GPU artifact published.'
+echo 'PASS actual CUDA compile/link, all three native cubins, CPU-package refusal; GPU runtime NOT TESTED, no GPU artifact published.'

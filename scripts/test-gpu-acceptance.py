@@ -24,6 +24,7 @@ import time
 
 CHAT_SHA = 'f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57'
 EMBED_SHA = '797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662'
+SUPPORTED_CC = ('8.9', '10.0', '10.3')
 UUID = re.compile(r'GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 
 
@@ -108,10 +109,16 @@ def smi(args):
 
 def device_info(uuid, expected_cc):
     require(UUID.fullmatch(uuid),'explicit physical GPU UUID required (no wildcard or MIG device)')
-    raw=smi(['-i',uuid,'--query-gpu=uuid,index,name,compute_cap,driver_version,memory.total','--format=csv,noheader,nounits'])
-    rows=list(csv.reader(io.StringIO(raw),skipinitialspace=True));require(len(rows)==1 and len(rows[0])==6,'ambiguous selected device metadata')
-    got,index,name,cc,driver,memory=(x.strip() for x in rows[0]);require(got==uuid and index.isdecimal() and cc==expected_cc and memory.isdecimal(),'wrong GPU UUID/compute capability or missing device metadata')
-    return {'device_uuid_sha256':hashlib.sha256(uuid.encode()).hexdigest(), 'index':int(index), 'name':name, 'compute_capability':cc,'driver_version':driver,'memory_total_mib':int(memory)}
+    require(expected_cc in SUPPORTED_CC,'unsupported acceptance compute capability')
+    raw=smi(['-i',uuid,'--query-gpu=uuid,index,name,compute_cap,driver_version,memory.total,mig.mode.current','--format=csv,noheader,nounits'])
+    rows=list(csv.reader(io.StringIO(raw),skipinitialspace=True));require(len(rows)==1 and len(rows[0])==7,'ambiguous selected device metadata')
+    got,index,name,cc,driver,memory,mig=(x.strip() for x in rows[0]);require(got==uuid and index.isdecimal() and cc==expected_cc and memory.isdecimal(),'wrong GPU UUID/compute capability or missing device metadata')
+    # MIG prevents attributable pmon SM telemetry. Ada consumer devices
+    # may report MIG as unsupported; Blackwell must explicitly be disabled.
+    mig_value=mig.lower().strip('[]')
+    require(mig_value=='disabled' or (cc=='8.9' and mig_value in ('n/a','not supported')),
+            'MIG must be disabled or explicitly unsupported on Ada')
+    return {'device_uuid_sha256':hashlib.sha256(uuid.encode()).hexdigest(), 'index':int(index), 'name':name, 'compute_capability':cc,'driver_version':driver,'memory_total_mib':int(memory),'mig_mode':mig}
 
 
 def gpu_driver_present(pid, binary_sha):
@@ -226,7 +233,7 @@ def main():
     for key in ('binary','chat','embed','report'):
         p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--binary-sha256',required=True);p.add_argument('--source-sha',required=True);p.add_argument('--gpu-uuid',required=True)
-    p.add_argument('--expected-cc',required=True,choices=('10.0','10.3'))
+    p.add_argument('--expected-cc',required=True,choices=SUPPORTED_CC)
     p.add_argument('--seconds',type=int,default=8);p.add_argument('--authorized-nonproduction',action='store_true',required=True)
     args=p.parse_args()
     require(sys.platform.startswith('linux') and args.authorized_nonproduction and 5<=args.seconds<=60,'authorized isolated Linux and bounded 5–60s warm samples required')
