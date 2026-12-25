@@ -38,9 +38,13 @@ def api(base, path, body=None):
         return json.load(response)
 
 
+class AcceptanceFailure(RuntimeError):
+    """Fixed, public test assertions only; never instantiate with UI/API text."""
+
+
 def require(condition, label):
     if not condition:
-        raise RuntimeError(label)
+        raise AcceptanceFailure(label)
 
 
 def stop(proc):
@@ -122,9 +126,10 @@ def test(args, manifest, root, out):
         phase = 'actual browser transfer and inference'
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=str(args.browser), headless=True, args=['--disable-dev-shm-usage'])
+            outside, errors, requests, responses = [], [], [], []
+            page = None
             try:
                 context = browser.new_context(viewport={'width': 1280, 'height': 800}, locale='en-US', color_scheme='light')
-                outside, errors = [], []
                 def route(r):
                     if r.request.url.startswith(base + '/'):
                         r.continue_()
@@ -134,6 +139,10 @@ def test(args, manifest, root, out):
                 context.route('**/*', route)
                 page = context.new_page()
                 page.on('pageerror', lambda _: errors.append(True))
+                page.on('request', lambda req: requests.append(True)
+                        if req.method == 'POST' and req.url == base + '/api/p2p/fetch' else None)
+                page.on('response', lambda res: responses.append(res.status)
+                        if res.url == base + '/api/p2p/fetch' else None)
                 phase = 'open actual Chromium UI and check direct-only state'
                 page.goto(base + '/ui', wait_until='networkidle')
                 require(page.title() == 'BurnCloud Node', 'wrong UI')
@@ -143,15 +152,30 @@ def test(args, manifest, root, out):
                 page.locator('#peerMenu').click()
                 page.locator('#peerContent').wait_for(state='visible')
                 require('Direct only' in page.locator('#peerStatus').inner_text(), 'UI not direct-only')
-                phase = 'submit two private tickets through UI and await download completion'
+                phase = 'fill two private tickets and model name'
                 page.locator('#privateIn').fill('\n'.join(tickets))
                 page.locator('#fetchName').fill(MODEL)
+                require(page.evaluate("document.querySelector('#privateIn').value.trim().split(/\\s+/).filter(Boolean).length === 2 && document.querySelector('#fetchName').value.length > 0 && document.querySelector('#peerForm').checkValidity()"), 'receive form not ready')
+                phase = 'click download button'
                 page.locator('#peerFetch').click()
-                page.wait_for_function("document.querySelector('#peerMessage').textContent.includes('Download complete')", timeout=90000)
+                phase = 'wait for actual UI success or explicit error'
+                # Stop waiting if the UI explicitly reports an error, rather
+                # than masking a genuine failure as an arbitrary timeout.
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    require(not page.locator('#peerError').text_content().strip(), 'UI transfer error')
+                    if 'Download complete' in page.locator('#peerMessage').text_content():
+                        break
+                    page.wait_for_timeout(100)
+                else:
+                    require(False, 'UI transfer completion deadline expired')
+                phase = 'wait for actual transfer activity to finish'
                 page.locator('#peerActivity').wait_for(state='hidden', timeout=10000)
-                require(not page.locator('#peerError').inner_text().strip(), 'UI transfer error')
+                phase = 'verify cleared receive fields and exact completion status'
+                require(not page.locator('#peerError').inner_text().strip(), 'UI transfer reported an error after completion')
                 require(page.evaluate("!document.querySelector('#privateIn').value && !document.querySelector('#fetchName').value"), 'receive fields not cleared')
-                require(page.locator('#peerMessage').inner_text() == MODEL + ' · Download complete', 'wrong completion status')
+                require(page.locator('#peerMessage').text_content() == MODEL + ' · Download complete', 'wrong completion status')
+                require(len(requests) == 1 and responses == [200], 'expected one successful browser fetch POST')
                 phase = 'verify actual cold two-source transfer and installed GGUF'
                 state = api(base, '/api/p2p')
                 final = state['last']
@@ -185,6 +209,56 @@ def test(args, manifest, root, out):
                 phase = 'capture actual inference'
                 capture(page, 'p2p-inference.png')
                 browser_version = browser.version
+            except Exception as exc:
+                # Never print message text or Playwright call logs, form
+                # values, URLs, tickets, raw API state or server logs.
+                public = {'phase': phase, 'exception_type': type(exc).__name__,
+                          'fetch_request_count': len(requests), 'fetch_http_status': responses,
+                          'page_error_count': len(errors), 'outside_request_count': len(outside)}
+                if isinstance(exc, AcceptanceFailure):
+                    public['assertion'] = str(exc)
+                try:
+                    require(page is not None, 'page unavailable')
+                    public['ui'] = page.evaluate("""() => {
+                        const get = id => document.getElementById(id);
+                        const message = get('peerMessage')?.textContent || '';
+                        const error = get('peerError')?.textContent || '';
+                        const progress = get('peerProgress')?.textContent || '';
+                        const errorKinds = [
+                            ['interrupted', 'Transfer interrupted. Try again.'],
+                            ['cancelled', 'Cancelled. Reuse the same tickets to resume.'],
+                            ['empty-form', 'Enter tickets and a local model name.'],
+                            ['disabled', 'P2P is disabled'],
+                            ['missing-ticket', 'fetch needs a trusted ticket'],
+                            ['network', 'Failed to fetch'],
+                            ['origin', 'only same-origin loopback requests are accepted'],
+                            ['invalid-ticket', 'invalid ticket'],
+                            ['inconsistent-ticket', 'inconsistent'],
+                            ['no-source', 'no peer'],
+                        ];
+                        return {completed: message.includes('Download complete'),
+                            error_present: !!error.trim(),
+                            error_kind: errorKinds.find(x => error.includes(x[1]))?.[0] || (error ? 'other' : 'none'),
+                            progress_present: !!progress.trim(),
+                            activity_hidden: !!get('peerActivity')?.hidden,
+                            receive_fields_clear: !(get('privateIn')?.value || get('fetchName')?.value),
+                            panel_hidden: !!get('privatePanel')?.hidden};
+                    }""")
+                except Exception:
+                    public['ui'] = 'unavailable'
+                try:
+                    state = api(base, '/api/p2p')
+                    final = state.get('last') or {}
+                    statuses = {'success', 'interrupted', 'verifying sha256 digest', 'downloading verified pieces'}
+                    status = final.get('status')
+                    public['receiver'] = {'enabled': state.get('enabled') is True, 'relay': state.get('relay') is True,
+                        'active_count': len(state.get('active') or []), 'last_status': status if status in statuses else 'other',
+                        **{k: final[k] for k in ('peer_bytes', 'origin_bytes', 'reused_bytes', 'completed', 'total')
+                           if type(final.get(k)) is int and final[k] >= 0}}
+                except Exception:
+                    public['receiver'] = 'unavailable'
+                print('SAFE GUI peer diagnostics: ' + json.dumps(public, sort_keys=True), flush=True)
+                raise
             finally:
                 browser.close()
         phase = 'revoke both source grants and verify upload evidence'
