@@ -6,6 +6,7 @@ executable. Uses a fresh loopback server, isolated model store and browser
 profile. No model weights or browser tools are needed by the packaged runtime.
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -38,8 +39,18 @@ def waitflag(page, selector, visible=True, timeout=90000):
     page.locator(selector).wait_for(state='visible' if visible else 'hidden', timeout=timeout)
 
 
-def test(args, base, runtime):
+def test(args, base, runtime, capture_dir=None):
     checks = []
+    captures = []
+
+    def capture(page, name):
+        if capture_dir is None:
+            return
+        path = capture_dir / name
+        page.screenshot(path=str(path), animations='disabled')
+        captures.append({'file': name, 'sha256': file_sha(path),
+                         'viewport': page.viewport_size,
+                         'captured_at': datetime.now(timezone.utc).isoformat()})
 
     def passed(name):
         checks.append(name)
@@ -112,6 +123,7 @@ def test(args, base, runtime):
             content = history[0]['messages'][-1]['content']
             assert history[0]['messages'][-1]['role'] == 'assistant' and content.strip()
             passed('real streamed text and local history')
+            capture(page, 'chat.png')
             page.reload(wait_until='networkidle')
             expect(page.locator('#history')).to_contain_text(prompt)
             page.locator('#history button').first.click()
@@ -147,6 +159,7 @@ def test(args, base, runtime):
             vector = json.loads(history[0]['messages'][-1]['content'])
             assert len(vector) == 384 and all(isinstance(x, (int, float)) and math.isfinite(x) for x in vector)
             passed('browser embedding upload and real 384 dimensions')
+            capture(page, 'embedding.png')
 
             page.locator('#peerMenu').click()
             waitflag(page, '#peerManager')
@@ -162,13 +175,14 @@ def test(args, base, runtime):
             page.locator('#hideSide').click()
             waitflag(page, '#sidebar', False)
             passed('390px mobile sidebar and no horizontal overflow')
+            capture(page, 'mobile-emulated.png')
             assert not errors, errors
             assert not external, 'UI attempted an external web request'
             passed('no uncaught JS errors or attempted external web requests')
             return {
                 'result': 'pass', 'runtime': runtime, 'binary_sha256': file_sha(args.binary),
                 'browser_version': browser.version, 'model_sha256': {'chat': CHAT_SHA, 'embed': EMBED_SHA},
-                'checks': checks,
+                'checks': checks, 'screenshots': captures,
                 'scope': 'actual offline Chromium; 1280x800 desktop and 390x844 emulated viewport; not iOS Safari, GPU or WAN',
             }
         finally:
@@ -179,9 +193,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('binary', 'browser', 'chat', 'embed'):
         parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--manifest', type=Path,
+                        help='verified release-candidate JSON for screenshot evidence')
+    parser.add_argument('--evidence-dir', type=Path,
+                        help='new directory to save actual screenshots and manifest-bound report')
     args = parser.parse_args()
+    if bool(args.manifest) != bool(args.evidence_dir):
+        parser.error('--manifest and --evidence-dir must be supplied together')
+    manifest = None
     for name in ('binary', 'browser', 'chat', 'embed'):
         setattr(args, name, getattr(args, name).resolve(strict=True))
+    if args.manifest:
+        manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
+        if (manifest.get('result') != 'bytes-verified' or
+                manifest.get('binary_sha256') != file_sha(args.binary) or
+                not re.fullmatch(r'[0-9a-f]{40}', str(manifest.get('source_sha'))) or
+                not re.fullmatch(r'[0-9a-f]{64}', str(manifest.get('archive_sha256'))) or
+                not re.fullmatch(r'[0-9]+', str(manifest.get('ci_run_id')))):
+            raise ValueError('candidate manifest identity does not match binary')
+        if os.environ.get('GITHUB_SHA') and manifest['source_sha'] != os.environ['GITHUB_SHA']:
+            raise ValueError('candidate source differs from CI checkout')
+        if os.environ.get('GITHUB_RUN_ID') and manifest['ci_run_id'] != os.environ['GITHUB_RUN_ID']:
+            raise ValueError('candidate run differs from CI run')
+        args.evidence_dir = args.evidence_dir.absolute()
+        if args.evidence_dir.exists() or args.evidence_dir.is_symlink():
+            raise ValueError('evidence directory must not already exist')
+        args.evidence_dir.parent.mkdir(parents=True, exist_ok=True)
     if file_sha(args.chat) != CHAT_SHA or file_sha(args.embed) != EMBED_SHA:
         raise ValueError('unexpected GGUF fixture bytes')
     with tempfile.TemporaryDirectory(prefix='burncloud-ui-') as tmp:
@@ -210,7 +247,27 @@ def main():
                 assert runtime['runtime'] == 'burncloud-node' and runtime['inference'] is True
                 version = subprocess.check_output([str(args.binary), '--version'], text=True).strip()
                 assert version == 'burncloud ' + runtime['version']
-                print(json.dumps(test(args, base, runtime), indent=2), flush=True)
+                if manifest is None:
+                    print(json.dumps(test(args, base, runtime), indent=2), flush=True)
+                else:
+                    assert manifest['version'] == runtime['version']
+                    # Stage captures privately on the same filesystem. Publish the
+                    # directory only if every existing browser assertion passed.
+                    with tempfile.TemporaryDirectory(prefix='.burncloud-ui-evidence-',
+                                                     dir=args.evidence_dir.parent) as evidence_temp:
+                        capture_dir = Path(evidence_temp) / 'screenshots'
+                        capture_dir.mkdir()
+                        report = test(args, base, runtime, capture_dir)
+                        assert {item['file'] for item in report['screenshots']} == {
+                            'chat.png', 'embedding.png', 'mobile-emulated.png'}
+                        assert report['binary_sha256'] == manifest['binary_sha256']
+                        report['candidate'] = {key: manifest[key] for key in (
+                            'source_sha', 'ci_run_id', 'version', 'archive_sha256', 'binary_sha256')}
+                        report['scope'] += '; synthetic chat and embedding prompts, no GPU, WAN, or handset'
+                        (capture_dir / 'ui-evidence.json').write_text(
+                            json.dumps(report, indent=2) + '\n', encoding='utf-8')
+                        capture_dir.rename(args.evidence_dir)
+                        print(json.dumps(report, indent=2), flush=True)
             finally:
                 if server.poll() is None:
                     server.terminate()
