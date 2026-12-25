@@ -84,8 +84,8 @@ jobs:
           curl -fLsS --retry 2 --max-time 180 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$pin" -o "$fixture"
           printf '%s  %s\n' "$pin" "$fixture" | sha256sum -c
           python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$fixture" --sha256 "$pin"
-      - name: Real offline browser acceptance of extracted CPU candidate
-        timeout-minutes: 8
+      - name: Real offline browser and runtime resilience of extracted CPU candidate
+        timeout-minutes: 10
         run: |
           temporary=$(mktemp -d "${RUNNER_TEMP}/burncloud-ui.XXXXXXXX")
           trap 'rm -rf -- "$temporary"' EXIT
@@ -104,6 +104,7 @@ jobs:
           candidate="$temporary/$(basename "$1" .tar.gz)/burncloud"
           cmp "$candidate" target/release/burncloud
           "$temporary/venv/bin/python" scripts/test-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
+          python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
       - name: Verify candidate manifest and artifact layout
         run: |
           set -- dist/burncloud-node-*-linux-x86_64.tar.gz
