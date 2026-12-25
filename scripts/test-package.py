@@ -1,0 +1,50 @@
+"""Check the generated package against the binary and the packaging checkout."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def main():
+    binary, archive = (Path(value).resolve() for value in sys.argv[1:])
+    checksum_file = archive.with_name(archive.name + ".sha256")
+    assert checksum_file.read_text().split() == [digest(archive), archive.name]
+    version = run(str(binary), "--version")
+    assert version.startswith("burncloud ")
+    version = version.removeprefix("burncloud ")
+    with tempfile.TemporaryDirectory() as temp:
+        with tarfile.open(archive) as tar:
+            tar.extractall(temp, filter="data")
+        root = Path(temp) / f"burncloud-node-{version}-linux-x86_64"
+        packaged = root / "burncloud"
+        binary_sha = digest(binary)
+        assert digest(packaged) == binary_sha
+        assert run(str(packaged), "--version") == f"burncloud {version}"
+        assert (root / "SHA256SUMS").read_text().split() == [binary_sha, "burncloud"]
+        build_info = dict(line.split("=", 1) for line in (root / "BUILD-INFO").read_text().splitlines())
+        assert build_info == {
+            "package_version": version,
+            "packaging_checkout_sha": run("git", "rev-parse", "HEAD"),
+            "packaging_tree": "dirty" if run("git", "status", "--porcelain", "--untracked-files=normal") else "clean",
+            "binary_sha256": binary_sha,
+        }
+        historical = root / "docs/measurements-0.2.0.json"
+        assert json.loads(historical.read_text())["version"] == "0.2.0"
+        assert not (root / "docs/measurements.json").exists()
+        print(f"Package {version} verified: {binary_sha}")
+
+
+if __name__ == "__main__":
+    main()

@@ -43,6 +43,7 @@ jobs:
       - run: cargo doc --locked --release --no-deps
       - run: python3 deploy/test-user.py target/release/burncloud
       - run: bash scripts/package-linux.sh
+      - run: python3 scripts/test-package.py target/release/burncloud dist/burncloud-node-*-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: burncloud-node-linux-x86_64
