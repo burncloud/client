@@ -115,15 +115,30 @@ HTTPS 直连和常规仓库下载共用有序写入逻辑。剩余文件至少 1
 
 ## 公网验收工具（在获授权的三台测试机上运行）
 
-脚本 `scripts/benchmark-peer-receiver.py` 需要 Python 3.11+，使用全新的临时接收目录、禁用模型仓库、管理服务仅绑定随机回环端口。发送端在各自受控测试机上导入同一份允许分发的已校验 GGUF，然后分别用 `burncloud p2p share 模型名` 将凭证写入私有文件，安全传送给接收机。不要将凭证写入日志或命令参数。接收机将两个凭证经 stdin 交给脚本，例如：
+脚本 发布候选包同时包含 `scripts/benchmark-peer-sender.py` 与 `scripts/benchmark-peer-receiver.py`（Linux，Python 3.11+ 标准库，先按发布文档验证原 ZIP 和对应 binary SHA）。在两台获授权的分享机上分别运行下列源端工具，输入同一份允许分发的真实 GGUF。程序不读取用户模型库，启动独立回环管理端口，文件摘要不符即拒绝。凭证仅在调用者拥有且不可被组/其他用户写入的目录中原子发布（0600，不覆盖），不出现在日志、报告或命令参数。
+
+```sh
+umask 077
+mkdir -m 700 ./peer-private
+python3 scripts/benchmark-peer-sender.py \
+  --binary ./burncloud --binary-sha256 "$EXPECTED_BINARY_SHA256" \
+  --fixture /path/to/model.gguf --sha256 "$EXPECTED_SHA256" \
+  --ticket-file ./peer-private/node.ticket --report sender-new.json \
+  --hold-seconds 1200 --mode direct
+```
+
+源端显示 ready 后，私密传送凭证至接收机，再开始下载；保持两个源端工具运行直到接收完成。可用 `--port` 指定授权 UDP 端口，用 `--upload-bps` 指定相同限速（默认 0 不限）。正常超时或 Ctrl+C/SIGTERM 会撤销分享、删除自身私票、停止独立进程并写不含票据的报告。Linux 父进程死亡信号防止强杀工具后留下无人值守的分享者；SIGKILL 等异常结束不代表正常撤销完成或有效报告，可能留下 0600 私票和私有临时目录，确认源进程停止后清理。这不是打开防火墙或生产部署工具。报告的上传数是源端应用计数，不是接收确认字节或链路流量。默认 direct，不主动使用公共中继。
+
+`scripts/benchmark-peer-receiver.py` 需要 Python 3.11+，使用全新的临时接收目录、禁用模型仓库、管理服务仅绑定随机回环端口。发送端在各自受控测试机上导入同一份允许分发的已校验 GGUF，然后分别用 `burncloud p2p share 模型名` 将凭证写入私有文件，安全传送给接收机。不要将凭证写入日志或命令参数。接收机将两个凭证经 stdin 交给脚本，例如：
 
 ```sh
 umask 077
 cat a.ticket b.ticket | python3 scripts/benchmark-peer-receiver.py \
-  --binary ./burncloud --sha256 "$EXPECTED_SHA256" --size "$EXPECTED_BYTES" \
-  --mode direct --report direct.json
+  --binary ./burncloud --binary-sha256 "$EXPECTED_BINARY_SHA256" \
+  --sha256 "$EXPECTED_SHA256" --size "$EXPECTED_BYTES" \
+  --mode direct --min-sources 2 --report direct.json
 ```
 
-`relay` 仅在双方授权且允许公共中继元数据暴露时单独试验（`--mode relay`，发送端也按中继文档配置）；报告不会覆盖已有文件。归档的报告包括二进制及权重 SHA-256、总耗时、有效吞吐、首次观察到已验证分片的时间（不是网络首字节 TTFB）、每个节点/源站/复用字节与路由采样。节点 ID 和路由记录不含凭证，但对外分享报告前仍应确认授权。实际路径流量不能从采样归类推导。每轮应固定权重、接收机器、并发/限速及可用种子，冷缓存测试 direct-only 与 relay-enabled；与迅雷不能控制相同来源时只称用户体验比较，不作性能等价结论。
+`--min-sources 2` 要求至少两个不同节点实际贡献通过校验的正字节，并校验贡献/路径采样计数守恒；两份相同票据或未贡献第二节点不会被误报成双源成功。用于正式候选验收时传入独立核对的 `--binary-sha256`，不匹配即拒绝。`relay` 仅在双方授权且允许公共中继元数据暴露时单独试验（`--mode relay`，发送端也按中继文档配置）；报告不会覆盖已有文件。归档的报告包括二进制及权重 SHA-256、总耗时、有效吞吐、首次观察到已验证分片的时间（不是网络首字节 TTFB）、每个节点/源站/复用字节与路由采样。节点 ID 和路由记录不含凭证，但对外分享报告前仍应确认授权。实际路径流量不能从采样归类推导。每轮应固定权重、接收机器、并发/限速及可用种子，冷缓存测试 direct-only 与 relay-enabled；与迅雷不能控制相同来源时只称用户体验比较，不作性能等价结论。
 
-`python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$BURNCLOUD_TEST_EMBED" --sha256 "$EXPECTED_SHA256"` 是同机双节点回归，包括完整摘要、冷缓存、采样字节守恒和禁止覆盖报告，不是公网验收。
+`python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$BURNCLOUD_TEST_EMBED" --sha256 "$EXPECTED_SHA256"` 是同机双节点回归，包括完整摘要、冷缓存、采样字节守恒和禁止覆盖报告，不是公网验收。另一个 `scripts/test-benchmark-sender.py` 在同一台主机上实测两份私票安全发布、实际双源传输、错误摘要与重复票、撤销及父进程强杀后停止源端；同样不代表跨公网或运营商性能。
