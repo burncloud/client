@@ -99,7 +99,7 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
     })
 }
 
-async fn local_only(req: Request, next: Next) -> Response {
+pub(crate) async fn local_only(req: Request, next: Next) -> Response {
     let authority = req
         .headers()
         .get(header::HOST)

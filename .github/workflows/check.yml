@@ -181,6 +181,7 @@ jobs:
             --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-peer-evidence"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
           python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
+          python3 scripts/test-rust-pilot.py --binary "$candidate" --pilot-binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --authorized-nonproduction --require-same-binary --evidence-dir "$RUNNER_TEMP/burncloud-rust-pilot-evidence"
       - name: Verify candidate manifest and artifact layout
         run: |
           set -- dist/burncloud-node-*-linux-x86_64.tar.gz
@@ -203,6 +204,15 @@ jobs:
             ${{ runner.temp }}/burncloud-node-ui-peer-evidence/p2p-receive.png
             ${{ runner.temp }}/burncloud-node-ui-peer-evidence/p2p-inference.png
             ${{ runner.temp }}/burncloud-node-ui-peer-evidence/ui-peer-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burncloud-node-rust-pilot-evidence
+          path: |
+            ${{ runner.temp }}/burncloud-rust-pilot-evidence/report.json
+            ${{ runner.temp }}/burncloud-rust-pilot-evidence/receipts.ndjson
+            ${{ runner.temp }}/burncloud-rust-pilot-evidence/tampered.ndjson
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4

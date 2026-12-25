@@ -15,6 +15,7 @@ mod hardware;
 mod modelfile;
 mod options;
 mod p2p;
+mod pilot;
 #[cfg(feature = "inference")]
 mod prompt;
 #[cfg(feature = "inference")]
