@@ -158,6 +158,10 @@ jobs:
           "$temporary/sdk-venv/bin/python" "$temporary/$(basename "$1" .tar.gz)/scripts/test-sdk-acceptance.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           "$temporary/venv/bin/python" scripts/test-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" \
             --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-evidence"
+          "$temporary/venv/bin/python" scripts/test-ui-peer.py --binary "$candidate" --browser "$browser" --fixture "$temporary/embed.gguf" \
+            --sender "$temporary/$(basename "$1" .tar.gz)/scripts/benchmark-peer-sender.py" \
+            --receiver "$temporary/$(basename "$1" .tar.gz)/scripts/benchmark-peer-receiver.py" \
+            --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-peer-evidence"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
       - name: Verify candidate manifest and artifact layout
         run: |
@@ -172,6 +176,15 @@ jobs:
             ${{ runner.temp }}/burncloud-node-ui-evidence/embedding.png
             ${{ runner.temp }}/burncloud-node-ui-evidence/mobile-emulated.png
             ${{ runner.temp }}/burncloud-node-ui-evidence/ui-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burncloud-node-ui-peer-evidence
+          path: |
+            ${{ runner.temp }}/burncloud-node-ui-peer-evidence/p2p-receive.png
+            ${{ runner.temp }}/burncloud-node-ui-peer-evidence/p2p-inference.png
+            ${{ runner.temp }}/burncloud-node-ui-peer-evidence/ui-peer-evidence.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
