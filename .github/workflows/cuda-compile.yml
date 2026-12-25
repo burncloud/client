@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - '.github/workflows/cuda-compile.yml'
+      - '.github/workflows/main-candidate-endurance.yml'
+      - 'scripts/select-endurance-artifact.py'
+      - 'scripts/test-select-endurance-artifact.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
@@ -14,6 +17,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/cuda-compile.yml'
+      - '.github/workflows/main-candidate-endurance.yml'
+      - 'scripts/select-endurance-artifact.py'
+      - 'scripts/test-select-endurance-artifact.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
