@@ -181,6 +181,7 @@ jobs:
             --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-peer-evidence"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
           python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
+          python3 scripts/test-owner-admission.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-rust-pilot.py --binary "$candidate" --pilot-binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --authorized-nonproduction --require-same-binary --evidence-dir "$RUNNER_TEMP/burncloud-rust-pilot-evidence"
       - name: Verify candidate manifest and artifact layout
         run: |

@@ -84,6 +84,10 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
     ] {
         app = app.route(path, post(request));
     }
+    #[cfg(feature = "inference")]
+    {
+        app = app.route("/api/admission", get(admission_status).post(admission_set));
+    }
     app.fallback(|| async {
         (
             StatusCode::NOT_FOUND,
@@ -149,13 +153,47 @@ async fn ui() -> impl IntoResponse {
     )
 }
 
+#[cfg(feature = "inference")]
+fn admission_json(state: crate::admission::State) -> Value {
+    json!({
+        "state": state,
+        "drained": !state.accepting_new_work && state.queued == 0 && state.active == 0,
+        "scope": "worker inference and preload only; not GPU memory release or physical utilization"
+    })
+}
+
+#[cfg(feature = "inference")]
+async fn admission_status(State(app): State<App>) -> Json<Value> {
+    Json(admission_json(app.engine.admission().snapshot()))
+}
+
+#[cfg(feature = "inference")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdmissionRequest {
+    accepting_new_work: bool,
+}
+
+#[cfg(feature = "inference")]
+async fn admission_set(State(app): State<App>, Json(body): Json<AdmissionRequest>) -> Json<Value> {
+    Json(admission_json(
+        app.engine
+            .admission()
+            .set_accepting(body.accepting_new_work),
+    ))
+}
+
 fn failure(path: &str, e: anyhow::Error) -> Response {
+    #[cfg(feature = "inference")]
+    let draining = e.downcast_ref::<crate::admission::Draining>().is_some();
+    #[cfg(not(feature = "inference"))]
+    let draining = false;
     let status = if e
         .downcast_ref::<std::io::Error>()
         .is_some_and(|v| v.kind() == std::io::ErrorKind::NotFound)
     {
         StatusCode::NOT_FOUND
-    } else if e.to_string().contains("queue unavailable") {
+    } else if draining || e.to_string().contains("queue unavailable") {
         StatusCode::SERVICE_UNAVAILABLE
     } else if e.downcast_ref::<reqwest::Error>().is_some() {
         StatusCode::BAD_GATEWAY
@@ -170,6 +208,7 @@ fn failure(path: &str, e: anyhow::Error) -> Response {
         p if p.starts_with("/v1/") => {
             json!({"error":{"message":msg,"type":"invalid_request_error","param":null,"code":null}})
         }
+        _ if draining => json!({"error":msg,"code":"node_draining"}),
         _ => json!({"error":msg}),
     };
     (status, Json(error)).into_response()

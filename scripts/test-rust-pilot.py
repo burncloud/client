@@ -45,7 +45,7 @@ def fault_proxy(node):
             pass
 
         def forward(self, body=None):
-            allowed=('/api/runtime','/api/verify','/api/generate')
+            allowed=('/api/runtime','/api/admission','/api/verify','/api/generate')
             if self.path not in allowed:
                 self.send_error(404)
                 return
@@ -147,6 +147,21 @@ def main():
             require(flags['actual_completed']==1 and call(url,'/api/pilot/status')[1]['ledger']==before_fault,
                     'ambiguous task replayed or earned credits')
             flags['drop']=False
+            drain=nodes[0].checked('/api/admission',{'accepting_new_work':False})['state']
+            require(drain['accepting_new_work'] is False,'owner did not close node')
+            status,result=call(url,'/api/generate',body,'pilot-drained')
+            require(status==200 and 'Paris' in result['response'] and
+                    result['receipt']['payload']['provider']=='node-2','owner-drained node was not skipped')
+            skipped=nodes[0].checked('/api/admission')['state']
+            require(skipped['accepted']==drain['accepted'] and skipped['rejected_draining']==drain['rejected_draining'],
+                    'pilot dispatched to owner-drained node')
+            checks.append({'task':'pilot-drained','provider':'node-2','node_1_intake_closed':True,'real_inference':True})
+            nodes[0].checked('/api/admission',{'accepting_new_work':True})
+            for task,expected in [('pilot-resumed','node-1'),('pilot-next','node-2')]:
+                status,result=call(url,'/api/generate',body,task)
+                require(status==200 and 'Paris' in result['response'] and
+                        result['receipt']['payload']['provider']==expected,'resumed routing failed')
+                checks.append({'task':task,'provider':expected,'real_inference':True})
             proxy.shutdown()
             proxy.server_close()
             proxy_thread.join(timeout=5)
@@ -163,13 +178,13 @@ def main():
             code,status=call(url,'/api/pilot/status')
             require(code==200,'status failed')
             state=status['ledger']
-            require(state['receipt_count']==3 and state['consumer']+sum(state['providers'].values())==10_000,'credits not conserved')
+            require(state['receipt_count']==len(checks) and state['consumer']+sum(state['providers'].values())==10_000,'credits not conserved')
             root_hash=state['root']
             verify=[str(args.pilot_binary),'pilot','verify','--ledger',str(ledger),'--expected-root',root_hash]
             checked=json.loads(subprocess.check_output(verify,text=True))
             require(checked['verified'] and checked['ledger']==state,'independent verifier disagrees')
             rows=[json.loads(line) for line in ledger.read_text().splitlines()]
-            require(len(rows)==4,'duplicate wrote unexpected receipt')
+            require(len(rows)==len(checks)+1,'duplicate wrote unexpected receipt')
             rows[1]['payload']['result_sha256']='f'*64
             for i in range(1,len(rows)):
                 rows[i]['payload']['previous_hash']=rows[i-1]['hash']
@@ -188,7 +203,7 @@ def main():
                 'node_candidate':identity,'coordinator_sha256':coordinator_sha,'same_binary':coordinator_sha==identity['binary_sha256'],
                 'checks':checks,'ledger':state,'duplicate_rejected':True,'arbitrary_prompt_rejected':True,'missing_id_rejected':True,
                 'cross_origin_rejected':True,'rehashed_tamper_rejected':True,'offline_fleet_rejected':True,
-                'actual_completed_but_response_lost':flags['actual_completed'],'ambiguous_retry_rejected':True,'ambiguous_credit_unchanged':True}
+                'actual_completed_but_response_lost':flags['actual_completed'],'ambiguous_retry_rejected':True,'ambiguous_credit_unchanged':True,'owner_drain_pre_dispatch_skip':True,'owner_resume_accepted':True}
             (args.evidence_dir/'report.json').write_text(json.dumps(report,indent=2)+'\n')
             print(json.dumps(report,indent=2))
         finally:

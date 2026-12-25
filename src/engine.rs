@@ -1,5 +1,6 @@
 //! One bounded worker owns native model state. Each inference gets a fresh KV cache.
 use crate::{
+    admission::{Admission, Ticket},
     options::{Options, keep_alive},
     prompt,
     store::Model,
@@ -43,6 +44,7 @@ struct Job {
     idle: Option<Duration>,
     tx: Sender<Event>,
     start: Instant,
+    ticket: Option<Ticket>,
 }
 struct Resident {
     llama: LlamaModel,
@@ -140,6 +142,7 @@ pub struct Engine {
     queue: SyncSender<Job>,
     snapshot: Snapshot,
     gpu_offload_supported: bool,
+    admission: Admission,
 }
 impl Engine {
     pub fn new() -> Result<Self> {
@@ -150,7 +153,9 @@ impl Engine {
         }
         let gpu_offload_supported = backend.supports_gpu_offload();
         let slots = limit("BURNCLOUD_MAX_LOADED_MODELS", 1, 32)?;
-        let (queue, requests) = mpsc::sync_channel::<Job>(limit("BURNCLOUD_MAX_QUEUE", 16, 256)?);
+        let capacity = limit("BURNCLOUD_MAX_QUEUE", 16, 256)?;
+        let admission = Admission::new(capacity);
+        let (queue, requests) = mpsc::sync_channel::<Job>(capacity);
         let snapshot = Snapshot::default();
         let info = snapshot.clone();
         std::thread::Builder::new()
@@ -164,7 +169,7 @@ impl Engine {
                 };
                 loop {
                     let wait = cache.expire();
-                    let req = match requests.recv_timeout(wait) {
+                    let mut req = match requests.recv_timeout(wait) {
                         Ok(job) => job,
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -172,8 +177,15 @@ impl Engine {
                     if req.tx.is_closed() {
                         continue;
                     }
+                    if let Some(ticket) = &mut req.ticket {
+                        ticket.start();
+                    }
                     let result = process(&backend, &mut cache, &req);
                     cache.finish(&req);
+                    // The worker, not the HTTP connection, determines completion.
+                    if let Some(ticket) = &mut req.ticket {
+                        ticket.finish(result.is_ok());
+                    }
                     let last = match result {
                         Ok(mut metrics) => {
                             metrics["total_duration"] = json!(nanos(req.start));
@@ -188,12 +200,17 @@ impl Engine {
             queue,
             snapshot,
             gpu_offload_supported,
+            admission,
         })
     }
 
     /// Backend-reported startup capability, not a measurement of GPU layers or VRAM.
     pub fn supports_gpu_offload(&self) -> bool {
         self.gpu_offload_supported
+    }
+
+    pub fn admission(&self) -> &Admission {
+        &self.admission
     }
 
     pub fn ps(&self) -> Vec<Value> {
@@ -223,6 +240,12 @@ impl Engine {
             "GPU offload is unavailable; use num_gpu=0 or automatic num_gpu=-1"
         );
         let (tx, rx) = channel(32);
+        let mut state = self.admission.lock();
+        let ticket = if unload {
+            None
+        } else {
+            Some(self.admission.reserve(&mut state)?)
+        };
         let job = Job {
             model,
             path,
@@ -233,10 +256,27 @@ impl Engine {
             idle,
             tx,
             start: Instant::now(),
+            ticket,
         };
-        self.queue
-            .try_send(job)
-            .map_err(|_| anyhow::anyhow!("inference queue unavailable"))?;
+        // Serialize changing intake with sending the job; the worker cannot
+        // transition its ticket until this lock is released.
+        match self.queue.try_send(job) {
+            Ok(()) => {
+                if !unload {
+                    state.accepted = state.accepted.saturating_add(1);
+                }
+            }
+            Err(err) => {
+                let mut job = match err {
+                    mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
+                };
+                if let Some(ticket) = &mut job.ticket {
+                    ticket.reject_queue(&mut state);
+                }
+                anyhow::bail!("inference queue unavailable");
+            }
+        }
+        drop(state);
         Ok(rx)
     }
 }
