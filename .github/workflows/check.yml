@@ -131,6 +131,23 @@ jobs:
           tar -xzf "$1" -C "$temporary"
           candidate="$temporary/$(basename "$1" .tar.gz)/burncloud"
           cmp "$candidate" target/release/burncloud
+          # Hardware acceptance is a separate authorized GPU-host task. On
+          # this CPU runner only verify parser counterexamples and that the
+          # actual CPU artifact cannot enter the GPU harness's execution path.
+          python3 scripts/test-gpu-acceptance-parser.py
+          python3 - "$candidate" dist/release-candidate.json <<'PY'
+          import json, runpy, sys
+          from pathlib import Path
+          harness = runpy.run_path('scripts/test-gpu-acceptance.py')
+          manifest = json.load(open(sys.argv[2]))
+          try:
+              harness['cpu_or_gpu_preflight'](Path(sys.argv[1]), manifest['binary_sha256'], manifest['source_sha'])
+          except harness['AcceptanceFailure'] as error:
+              assert 'not a CUDA-linked candidate' in str(error)
+              print('PASS actual CPU candidate refused before GPU/driver execution')
+          else:
+              raise AssertionError('CPU executable passed CUDA preflight')
+          PY
           # Run the exact extracted binary in a clean Ubuntu 22.04 userspace
           # with the network disabled, not just in the build image.
           image=burncloud-node-runtime:jammy
