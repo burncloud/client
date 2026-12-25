@@ -183,6 +183,7 @@ jobs:
           python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-owner-admission.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-rust-pilot.py --binary "$candidate" --pilot-binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --authorized-nonproduction --require-same-binary --evidence-dir "$RUNNER_TEMP/burncloud-rust-pilot-evidence"
+          "$temporary/venv/bin/python" scripts/test-smart-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-smart-ui-evidence"
       - name: Verify candidate manifest and artifact layout
         run: |
           set -- dist/burncloud-node-*-linux-x86_64.tar.gz
@@ -214,6 +215,14 @@ jobs:
             ${{ runner.temp }}/burncloud-rust-pilot-evidence/report.json
             ${{ runner.temp }}/burncloud-rust-pilot-evidence/receipts.ndjson
             ${{ runner.temp }}/burncloud-rust-pilot-evidence/tampered.ndjson
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burncloud-node-smart-ui-evidence
+          path: |
+            ${{ runner.temp }}/burncloud-node-smart-ui-evidence/smart-deploy.png
+            ${{ runner.temp }}/burncloud-node-smart-ui-evidence/smart-ui-evidence.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4

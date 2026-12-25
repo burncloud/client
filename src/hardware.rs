@@ -114,6 +114,7 @@ pub struct Recommendation {
     pub compute: Compute,
     pub cpu_eligible: bool,
     pub gpu_eligible: bool,
+    pub download_url: String,
     pub reason: &'static str,
 }
 
@@ -323,6 +324,7 @@ fn recommend(hardware: &Hardware, profile: Profile) -> Recommendation {
         compute,
         cpu_eligible,
         gpu_eligible,
+        download_url: profile.url(),
         reason,
     }
 }

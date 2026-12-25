@@ -146,6 +146,13 @@ dialog footer{margin-top:20px}
 .badge{color:var(--online);margin-left:6px}
 #deployStatus:not(:empty){margin:0 0 12px;padding:10px 12px;border-radius:10px;background:var(--side);font-size:13px;overflow-wrap:anywhere}
 #deployStatus.ready{color:var(--online)}
+#smartPanel{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--side)}
+#smartPanel h3{margin:0;font-size:14px}
+#smartHardware,#smartStatus{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+#smartRows .modelRow{border-top:1px solid var(--line);margin-top:5px;padding:8px 0}
+#smartRows .modelRow>div{min-width:0}
+#smartRows .modelRow button{padding:7px 10px;font-size:13px;border:1px solid var(--line)}
+#smartStatus.ready{color:var(--online)}
 #manager .modelRow>button:first-child{text-align:left;justify-content:flex-start;padding:7px 4px}
 #manager button.load{font-size:13px;font-weight:500;padding:6px 10px;gap:5px;border:1px solid var(--line)}
 #manager button.load .icon{width:15px;height:15px}
@@ -299,6 +306,14 @@ dialog footer{margin-top:20px}
 </main>
 <dialog id="manager">
  <header class="row between"><h2 data-t="管理模型|Manage models"></h2><button class="square close" data-icon="close" data-label="关闭|Close"></button></header>
+ <div id="smartPanel">
+  <div class="row between"><h3 data-t="智能部署 · 入门模型|Smart deploy · starter models"></h3>
+   <button id="smartRefresh" class="square muted" data-icon="refresh" data-label="检测硬件并推荐|Check hardware and recommend"></button></div>
+  <p id="smartHardware" class="muted"></p>
+  <div id="smartRows"></div>
+  <div class="row between"><p id="smartStatus" role="status" aria-live="polite"></p>
+   <button id="smartCancel" hidden data-t="取消|Cancel"></button></div>
+ </div>
  <div id="managerPull"></div>
  <div class="row between" id="modelsTitle">
   <span data-t="已安装|Installed"></span>
@@ -703,12 +718,146 @@ async function manageModel(m, task) {
     await refresh();
   } catch(e) { $('managementError').textContent=e.message; }
 }
+// Smart-deploy uses the server's curated starter plan only; the browser
+// neither discovers arbitrary URLs nor treats a requested GPU as measured.
+const starterPins = {
+  'chat-small':{path:'smollm2',model:'burncloud-smollm2:135m',purpose:'chat',bytes:270885952,sha256:'f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57'},
+  'embedding-small':{path:'all-minilm',model:'burncloud-minilm:latest',purpose:'embedding',bytes:45949216,sha256:'797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662'}
+};
+let smartController=null, smartRevision=0, smartPlan=null;
+function validStarter(p) {
+  const pin=Object.hasOwn(starterPins,p?.id)?starterPins[p.id]:null;
+  return !!pin && p.model===pin.model && p.purpose===pin.purpose && p.sha256===pin.sha256 && p.bytes===pin.bytes &&
+    p.download_url==='https://registry.ollama.ai/v2/library/'+pin.path+'/blobs/sha256:'+pin.sha256 &&
+    typeof p.cpu_eligible==='boolean' && typeof p.gpu_eligible==='boolean';
+}
+function smartText(message, cls='muted') {
+  $('smartStatus').textContent=message;
+  $('smartStatus').className=cls;
+}
+function showSmart(plan) {
+  smartPlan=plan;
+  const h=plan.hardware||{};
+  const ram=Number.isSafeInteger(h.memory_available_bytes)?size(h.memory_available_bytes):t('未知|Unknown');
+  const cpu=Number.isSafeInteger(h.logical_cpus)?h.logical_cpus:t('未知|Unknown');
+  const gpu=(Array.isArray(h.gpus)?h.gpus:[]).map(g=>g.name+' · '+t('可用显存|Free VRAM')+' '+size(g.free_bytes)).join(' / ');
+  $('smartHardware').textContent=t('逻辑 CPU|Logical CPUs')+' '+cpu+' · '+t('观察到的可用内存|Observed RAM free')+' '+ram+' · '+(gpu||t('未观察到 NVIDIA GPU|NVIDIA GPU not observed'));
+  const rows=$('smartRows');rows.replaceChildren();
+  for(const p of (Array.isArray(plan.profiles)?plan.profiles:[]).filter(validStarter)) {
+    const row=el('div','row between modelRow'), info=el('div','grow');
+    info.append(el('div','name',p.model),el('div','muted details',[p.parameter_size,p.quantization,size(p.bytes),p.purpose==='chat'?t('文本|Text'):t('向量|Embedding')].join(' · ')));
+    const eligible=p.cpu_eligible===true;
+    info.append(el('div','muted details',!eligible?t('资源或推理能力不足/未知|Insufficient or unknown resources'):p.gpu_eligible?t('预计可请求 GPU，实际卸载尚未验证|GPU request estimated; placement not proven'):t('建议 CPU|CPU recommended')));
+    const button=el('button','load',t('一键部署|Deploy starter'));
+    button.dataset.starter=p.id;
+    button.disabled=!eligible||deploying||!!pulling||!!working||!!importRequest;
+    button.onclick=()=>deployStarter(p);
+    row.append(info,button);rows.append(row);
+  }
+}
+async function refreshSmart() {
+  if(smartController) return;
+  const version=++smartRevision;
+  $('smartRefresh').disabled=true;
+  smartText(t('正在检测本机资源…|Checking local resources…'));
+  try {
+    const report=await (await api('recommendations')).json();
+    if(version!==smartRevision) return;
+    showSmart(report);
+    smartText(t('保守估算，不代表显存占用或模型必然适配。|Conservative estimate; not measured placement or guaranteed fit.'));
+  } catch(e) {
+    if(version!==smartRevision)return;
+    smartPlan=null;$('smartRows').replaceChildren();
+    $('smartHardware').textContent='';
+    smartText(t('智能部署信息不可用|Smart deployment unavailable')+' · '+e.message,'warn');
+  } finally {if(version===smartRevision)$('smartRefresh').disabled=false;}
+}
+function starterCompute(p) {
+  if(!validStarter(p)||!p.cpu_eligible) throw new Error(t('资源或推理能力不足，未开始部署。|Insufficient resources; deployment not started.'));
+  return p.gpu_eligible?10000:0;
+}
+async function starterProfile(pin, signal) {
+  const report=await (await api('recommendations',undefined,undefined,signal)).json();
+  const p=report.profiles?.find(x=>x.id===pin.id);
+  if(!validStarter(p)||p.model!==pin.model||p.sha256!==pin.sha256||p.bytes!==pin.bytes)
+    throw new Error(t('模型身份发生变化，已停止。|Starter identity changed; stopped.'));
+  return p;
+}
+async function starterVerify(p, signal) {
+  const response=await fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:p.model}),signal});
+  const v=await response.json();
+  if(response.status===404 && v.code==='model_not_found')return null;
+  if(!response.ok||v.verified!==true||v.model!==p.model||v.size!==p.bytes||v.digest!=='sha256:'+p.sha256)
+    throw new Error(t('已安装权重无法与固定摘要匹配，拒绝覆盖。|Installed weights do not match the pin; refusing replacement.'));
+  return v;
+}
+async function deployStarter(pin) {
+  if(smartController||deploying||pulling||working||importRequest)return;
+  if(!validStarter(pin)||!pin.cpu_eligible)return;
+  if(!confirm(t('自动部署固定入门模型，必要时下载 |Deploy pinned starter, downloading if needed: ')+pin.model+' · '+size(pin.bytes)))return;
+  const controller=smartController=new AbortController(),signal=controller.signal;
+  deploying=true; ++smartRevision;
+  $('smartRefresh').disabled=true;$('smartCancel').hidden=false;
+  $('download').disabled=true;renderModels();
+  if(smartPlan)showSmart(smartPlan);
+  let resultMessage;
+  try{
+    const p=await starterProfile(pin,signal),layers=starterCompute(p);
+    let v=await starterVerify(p,signal);
+    if(!v){
+      let complete=false;
+      await stream('pull',{model:p.model,url:p.download_url,digest:'sha256:'+p.sha256,if_missing:true},progress=>{
+        complete=progress.status==='success';
+        smartText(transferLabel(progress.status)+' '+progressText(progress));
+      },signal);
+      if(!complete)throw new Error(t('下载未确认成功|Download not confirmed'));
+      v=await starterVerify(p,signal);
+    }
+    if(!v)throw new Error(t('缺少已校验模型|Missing verified starter'));
+    const fresh=await starterProfile(p,signal);
+    if(starterCompute(fresh)!==layers)throw new Error(t('资源已变化，部署停止|Resources changed; deployment stopped'));
+    const options={num_gpu:layers,num_ctx:2048,temperature:0,num_predict:16};
+    const base={model:p.model,expected_digest:v.digest,keep_alive:'5m',options};
+    smartText(t('已校验权重，正在加载并试运行…|Weights verified; loading and running a smoke test…'));
+    const loaded=await (await api('generate',{...base,prompt:'',stream:false},undefined,signal)).json();
+    if(loaded.model!==p.model||loaded.done!==true||loaded.done_reason!=='load')
+       throw new Error(t('未确认模型加载|Model loading not confirmed'));
+    if(p.purpose==='chat'){
+       const generated=await (await api('generate',{...base,prompt:'What is the capital of France?',stream:false},undefined,signal)).json();
+       if(generated.done!==true||!(generated.eval_count>0)||typeof generated.response!=='string'||!generated.response.includes('Paris'))
+          throw new Error(t('固定文字推理测试失败|Pinned text smoke test failed'));
+    }else if(p.purpose==='embedding'){
+       const embedded=await (await api('embed',{...base,input:'hello world'},undefined,signal)).json();
+       const vector=embedded.embeddings?.[0];
+       if(!Array.isArray(vector)||vector.length!==384||!vector.every(Number.isFinite))
+          throw new Error(t('固定向量推理测试失败|Pinned embedding smoke test failed'));
+    }else throw new Error(t('未知模型用途|Unknown starter purpose'));
+    const ps=await (await api('ps',undefined,undefined,signal)).json();
+    if(!ps.models?.some(m=>m.name===p.model&&'sha256:'+m.digest===v.digest))
+       throw new Error(t('未确认模型驻留|Model residency not confirmed'));
+    await refresh();
+    if(!working&&models.some(m=>m.name===p.model&&'sha256:'+m.digest===v.digest))selectModel(p.model);
+    resultMessage=p.model+' · '+t('实际推理通过|Real inference passed')+' · '+(layers>0?t('请求 GPU，实际卸载未测量|GPU requested, placement unmeasured'):'CPU');
+    smartText(resultMessage,'ready');
+    if(!$('manager').open)toast(resultMessage);
+  }catch(e){
+    resultMessage=e.name==='AbortError'?t('已取消，未确认就绪|Cancelled; not confirmed ready'):e.message;
+    smartText(resultMessage,'warn');
+    if(!$('manager').open)toast(resultMessage);
+  }finally{
+    smartController=null;deploying=false;$('smartCancel').hidden=true;$('smartRefresh').disabled=false;$('download').disabled=false;
+    await refresh();if(smartPlan)showSmart(smartPlan);
+  }
+}
+$('smartRefresh').onclick=refreshSmart;
+$('smartCancel').onclick=()=>smartController?.abort();
 function manager() {
   if (narrow.matches) sidebar(false);
   $('managementError').textContent = '';
   $('managerPull').append($('pullPanel'));
   $('manager').showModal();
   refresh();
+  refreshSmart();
 }
 $('manager').onclose = () => {
   $('introPull').append($('pullPanel'));

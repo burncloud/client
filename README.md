@@ -55,6 +55,8 @@ BURNCLOUD_REGISTRY=off BURNCLOUD_P2P=off ./burncloud serve
 
 在本机运行 `burncloud hardware`（别名 `burncloud recommend`，可加 `--json`），无需打开模型、启动服务或连接网络，观察 CPU、Linux 内存/可见 cgroup 限额、NVIDIA 显存及已知架构，显示保守资源估算。运行服务后 `GET /api/recommendations` 额外使用该服务的后端能力。缺失遥测或多卡/可见设备映射不确定时，不自动推荐 GPU。观测不等于内存预留、模型必然适配或 GPU 实际运行。
 
+网页的「管理模型 → 智能部署」同时显示本机观测与保守推荐；用户确认后从固定摘要来源下载或复用，校验、预加载及真实测试推理通过后自动选中可用模型。下载过程可取消，错误摘要或同名不同权重不覆盖。
+
 首批仅提供两份已真实烟测的固定 F16 GGUF：SmolLM2 135M（文本）与 all-MiniLM-L6-v2（向量）。明确执行 quick-deploy 才会安装或使用固定 SHA-256 权重；已安装同名不同摘要时拒绝覆盖。选择 `--file` 使用准确匹配的本地文件，不联系仓库或 P2P。
 
 ```sh
