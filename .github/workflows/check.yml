@@ -75,15 +75,22 @@ jobs:
           else
             bash deploy/test-user-systemd.sh "$1"
           fi
-      - name: Loopback peer benchmark harness with verified model
-        timeout-minutes: 5
+      - name: Real loopback peer benchmark and isolated source lifecycle
+        timeout-minutes: 7
         run: |
-          fixture=$(mktemp "${RUNNER_TEMP}/all-minilm.XXXXXXXX.gguf")
-          trap 'rm -f -- "$fixture"' EXIT
+          temporary=$(mktemp -d "${RUNNER_TEMP}/burncloud-peer.XXXXXXXX")
+          trap 'rm -rf -- "$temporary"' EXIT
+          fixture="$temporary/all-minilm.gguf"
           pin=797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662
           curl -fLsS --retry 2 --max-time 180 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$pin" -o "$fixture"
           printf '%s  %s\n' "$pin" "$fixture" | sha256sum -c
           python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$fixture" --sha256 "$pin"
+          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          tar -xzf "$1" -C "$temporary"
+          package="$temporary/$(basename "$1" .tar.gz)"
+          cmp "$package/burncloud" target/release/burncloud
+          python3 scripts/test-benchmark-sender.py --binary "$package/burncloud" --sender "$package/scripts/benchmark-peer-sender.py" --receiver "$package/scripts/benchmark-peer-receiver.py" --fixture "$fixture" --sha256 "$pin"
       - name: Real offline browser and runtime resilience of extracted CPU candidate
         timeout-minutes: 10
         run: |

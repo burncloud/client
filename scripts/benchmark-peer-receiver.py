@@ -26,30 +26,84 @@ def request(host, path, data=None, timeout=5):
         return json.load(response)
 
 
+def validate_sources(stats, size, minimum, maximum, mode):
+    # A successful local import does not by itself establish
+    # multi-source delivery. Require observed byte conservation and
+    # the caller's requested minimum number of positive contributors.
+    sources = stats.get("sources")
+    if (stats.get("status") != "success" or stats.get("total") != size
+            or stats.get("completed") != size
+            or any(type(stats.get(k)) is not int for k in ("total", "completed", "peers"))
+            or not isinstance(sources, list)
+            or not minimum <= len(sources) <= maximum
+            or stats.get("peers") != len(sources)):
+        raise RuntimeError("not enough verified sources or invalid final transfer state")
+    node_ids = set()
+    contributed = 0
+    for source in sources:
+        if not isinstance(source, dict):
+            raise RuntimeError("invalid contributor record")
+        node = source.get("node_id")
+        amount = source.get("bytes")
+        sampled = source.get("sampled_route_bytes")
+        if (not isinstance(node, str) or not re.fullmatch(r"[0-9a-f]{64}", node) or node in node_ids
+                or type(amount) is not int or amount <= 0
+                or not isinstance(sampled, dict) or set(sampled) != {"direct", "relay", "unknown"}
+                or any(type(n) is not int or n < 0 for n in sampled.values())
+                or sum(sampled.values()) != amount
+                or (mode == "direct" and sampled["relay"] != 0)):
+            raise RuntimeError("invalid contributor or sampled byte accounting")
+        if sampled["direct"] and sampled["relay"]:
+            observed = "mixed"
+        elif sampled["unknown"]:
+            observed = "unknown"
+        elif sampled["direct"]:
+            observed = "direct"
+        else:
+            observed = "relay"
+        last = source.get("last_route")
+        if (source.get("route") != observed or not isinstance(last, str)
+                or last not in sampled or not sampled[last]):
+            raise RuntimeError("route label differs from observed byte samples")
+        node_ids.add(node)
+        contributed += amount
+    if contributed != size:
+        raise RuntimeError("verified contributor bytes do not conserve total")
+    return sources
+
+
 def main():
     import sys
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--binary", required=True, type=Path)
+    p.add_argument("--binary-sha256", help="independently verified receiver binary SHA-256")
     p.add_argument("--sha256", required=True)
     p.add_argument("--size", required=True, type=int)
     p.add_argument("--mode", choices=("direct", "relay"), default="direct")
+    p.add_argument("--min-sources", type=int, default=1, help="minimum distinct peers contributing verified bytes")
     p.add_argument("--deadline", type=int, default=1800)
     p.add_argument("--poll-ms", type=int, default=100)
     p.add_argument("--report", required=True, type=Path)
     args = p.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{64}", args.sha256) or args.size <= 0 or not 1 <= args.deadline <= 86400 or not 50 <= args.poll_ms <= 10000:
+    if not re.fullmatch(r"[0-9a-f]{64}", args.sha256) or args.size <= 0 or not 1 <= args.deadline <= 86400 or not 50 <= args.poll_ms <= 10000 or not 1 <= args.min_sources <= 32:
         p.error("invalid digest, size, deadline or poll interval")
     binary = args.binary.resolve(strict=True)
     if args.report.exists():
         p.error("refusing to overwrite report")
-    # Avoid command-line exposure. Do not print exception details carrying tickets.
-    raw = sys.stdin.read(1024 * 1024 + 1)
-    tickets = [line.strip() for line in raw.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    del raw
-    if not 1 <= len(tickets) <= 32 or any(not t.startswith(("burncloud1_", "olama1_")) for t in tickets):
-        p.error("expected 1–32 authorized peer tickets on stdin")
     with binary.open("rb") as f:
         build_hash = hashlib.file_digest(f, "sha256").hexdigest()
+    if args.binary_sha256 is not None and (
+            not re.fullmatch(r"[0-9a-f]{64}", args.binary_sha256)
+            or build_hash != args.binary_sha256):
+        p.error("receiver binary SHA-256 mismatch")
+    # Avoid command-line exposure. Do not print exception details carrying tickets.
+    raw = sys.stdin.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        p.error("ticket input is too large")
+    tickets = [line.strip() for line in raw.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    del raw
+    if not args.min_sources <= len(tickets) <= 32 or any(not t.startswith(("burncloud1_", "olama1_")) for t in tickets):
+        p.error("expected enough authorized peer tickets on stdin")
     with tempfile.TemporaryDirectory(prefix="burncloud-wan-receiver-") as temp:
         root = Path(temp)
         env = {"HOME": str(root), "PATH": str(root), "BURNCLOUD_MODELS": str(root / "models"),
@@ -111,10 +165,14 @@ def main():
                     raise RuntimeError("final weight pin mismatch")
                 if stats.get("peer_bytes") != args.size or stats.get("origin_bytes") != 0 or stats.get("reused_bytes") != 0:
                     raise RuntimeError("not a cold peer-only transfer")
-                data = {"version":runtime.get("version"),"binary_sha256":build_hash,"mode":args.mode,"weight_sha256":args.sha256,"size":args.size,
+                if stats.get("digest") != "sha256:" + args.sha256:
+                    raise RuntimeError("transfer stats weight digest mismatch")
+                validate_sources(stats, args.size, args.min_sources, len(tickets), args.mode)
+                data = {"version":runtime.get("version"),"binary_sha256":build_hash,
+                        "binary_pin_verified":args.binary_sha256 is not None,"mode":args.mode,"weight_sha256":args.sha256,"size":args.size,
                         "elapsed_seconds":round(elapsed,3),"application_goodput_mib_s":round(args.size / (1024**2) / elapsed,3),
                         "first_verified_piece_observed_ms":first_verified,"poll_ms":args.poll_ms,
-                        "peer_bytes":stats["peer_bytes"],"origin_bytes":stats["origin_bytes"],"reused_bytes":stats["reused_bytes"],
+                        "peer_bytes":stats["peer_bytes"],"origin_bytes":stats["origin_bytes"],"reused_bytes":stats["reused_bytes"],"min_sources":args.min_sources,
                         "sources":stats.get("sources"),"retries":stats.get("retries"),"hedges":stats.get("hedges"),
                         "route_note":"completion-time route samples are not path-level wire byte accounting; first verified observation is not TTFB", "verified":True}
                 with args.report.open("x", encoding="utf-8") as f:
