@@ -15,6 +15,8 @@ python3 scripts/verify-release-candidate.py \
 
 ZIP 必须恰好包含 tar、tar 的 SHA-256 文件与原 CI 的身份清单三个文件；缺失、重复、额外文件、摘要或运行 ID 不符均拒绝。不要以重新生成的身份清单代替原始清单。
 
+CPU 发行包的构建主机与目标用户空间分开：保留标准 GitHub-hosted Ubuntu 24.04 runner，使用固定 amd64 digest 的 Ubuntu 22.04 构建容器（Rust 1.92.0、独立固定官方工具链镜像）进行 release build/clippy/test/doc，避免旧 runner 镜像退役后影响。宿主检查目标 ELF 符号版本边界（GLIBC ≤ 2.35、GLIBCXX ≤ 3.4.29、CXXABI ≤ 1.3.13、拒绝私有或较新 DT_RELR ABI），并在仅装运行库的独立干净 Ubuntu 22.04 容器中以禁网方式对同一份解压程序实际生成文字与 384 维向量。随后在真实 Ubuntu 24.04 VM 运行 systemd 等验收。旧宿主的 GLIBC_2.38 失败不应以重装系统或本机编译结果掩盖。容器实测不是完整旧版 VM/systemd 或 CPU 指令集覆盖；其他发行版仍须验证实际主机。每次记录 exact binary SHA 与 ABI 结果。
+
 普通 Linux CPU CI 还使用 Python Playwright 1.62.0 与宿主机 Chromium/Chrome，对解压后的同一份候选程序在隔离浏览器和模型目录运行 `scripts/test-ui.py`。它验证真实固定 GGUF 的导入、错误摘要拒绝、预加载、文字/384 维向量、主题语言与历史、本机离线状态和窄屏布局；390px 模拟窗口不是 iOS Safari 真机。源码开发可传入已校验的两份测试权重与 Chromium 可执行路径重跑脚本，运行程序本身不需要 Python 或浏览器开发依赖。
 
 普通 Linux CPU CI 同时在解压候选上执行 `scripts/test-runtime-resilience.py`：等待队列设为 1，并发 16 轮流请求原生、OpenAI 与 Anthropic 本机 API，要求真实成功和正确 503 拒绝并存，元数据可读，真实流式客户端提前断开后恢复。然后实际 4 并发 30 秒文字/向量推理，零意外错误、每秒采样 RSS（不是精确峰值）、权重摘要复验、重启后真实文字/向量推理。每轮结果直接绑定候选清单和二进制 SHA。脚本也随包提供，在授权 Linux CPU 主机上先验证原 ZIP 后可以运行：
