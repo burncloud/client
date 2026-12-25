@@ -33,6 +33,29 @@ version() {
     [[ $v =~ ^burncloud[[:space:]]([0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+-]*)$ ]] || return 1
     printf '%s' "${BASH_REMATCH[1]}"
 }
+# A newer candidate exposes its baseline-safe runtime check. For a frozen
+# older inference executable, conservatively check OS-visible Linux CPU flags
+# without starting native model code; lightweight builds have no inference gate.
+preflight_cpu() {
+    local help line feature flags_seen=0
+    help=$(timeout 10 "$1" --help) || return 1
+    if [[ $help == *"check-cpu"* ]]; then
+        timeout 10 "$1" check-cpu || return 1
+    elif [[ $(uname -m) == x86_64 && $help =~ [[:space:]]infer[[:space:]] ]]; then
+        while IFS= read -r line; do
+            [[ $line =~ ^flags[[:space:]]*: ]] || continue
+            flags_seen=1
+            line=" ${line#*:} "
+            for feature in sse4_2 avx avx2 fma f16c bmi2; do
+                [[ $line == *" $feature "* ]] || {
+                    printf '旧版推理程序需要 CPU/OS 指令集 %s。\n' "$feature" >&2
+                    return 1
+                }
+            done
+        done < /proc/cpuinfo
+        (( flags_seen )) || return 1
+    fi
+}
 path=""
 expected=""
 if [[ $action == install ]]; then
@@ -199,6 +222,8 @@ if [[ $action == install ]]; then
     install -m 700 -- "$path" "$work/candidate"
     digest=$(hash "$work/candidate")
     [[ -z $expected || $digest == "$expected" ]] || die '二进制文件 SHA-256 不匹配。'
+    # Check the digest-verified staged bytes before publishing or switching.
+    preflight_cpu "$work/candidate" || die "CPU 兼容性检查未通过，未切换或重启现有服务。"
     target="releases/$digest"
     if [[ -e $base/$target || -L $base/$target ]]; then
         [[ -f $base/$target && ! -L $base/$target && -x $base/$target && $(hash "$base/$target") == "$digest" ]] ||
@@ -209,6 +234,7 @@ if [[ $action == install ]]; then
 else
     managed "$previous" || die '没有可用且校验通过的回退版本。'
     target=$(readlink "$previous")
+    preflight_cpu "$base/$target" || die "回退版本 CPU 兼容性检查未通过，未切换或重启现有服务。"
 fi
 v=$(version "$base/$target") || die '二进制文件无法运行。请检查架构、动态库和 CPU 兼容性。'
 if [[ ! -e $unit ]]; then

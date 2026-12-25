@@ -41,6 +41,20 @@ jobs:
           bash scripts/run-portable-build.sh rustc --version
           docker run --rm --pull never --network none burncloud-node-runtime:jammy ldd --version
       - run: bash scripts/run-portable-build.sh cargo build --locked --release
+      - name: Verify actual native CPU baseline in release CMake cache
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          caches = list(Path("target/release/build").glob("llama-cpp-sys-*/out/build/CMakeCache.txt"))
+          assert len(caches) == 1, caches
+          actual = dict(line.split(":BOOL=", 1) for line in caches[0].read_text().splitlines() if ":BOOL=" in line)
+          on = ["SSE42", "AVX", "AVX2", "FMA", "F16C", "BMI2"]
+          off = ["NATIVE", "AVX_VNNI", "AVX512", "AVX512_VBMI", "AVX512_VNNI", "AVX512_BF16", "AMX_TILE", "AMX_INT8", "AMX_BF16"]
+          for feature, expected in [(k, "ON") for k in on] + [(k, "OFF") for k in off]:
+              key = "GGML_" + feature
+              assert actual.get(key) == expected, (key, actual.get(key), expected)
+              print(f"{key}={actual[key]}")
+          PY
       - run: bash scripts/run-portable-build.sh cargo clippy --locked --release --all-targets -- -D warnings
       - run: bash scripts/run-portable-build.sh cargo test --locked --release -- --test-threads=1
       - run: bash scripts/run-portable-build.sh cargo doc --locked --release --no-deps
@@ -93,6 +107,11 @@ jobs:
           package="$temporary/$(basename "$1" .tar.gz)"
           cmp "$package/burncloud" target/release/burncloud
           python3 scripts/test-benchmark-sender.py --binary "$package/burncloud" --sender "$package/scripts/benchmark-peer-sender.py" --receiver "$package/scripts/benchmark-peer-receiver.py" --fixture "$fixture" --sha256 "$pin"
+      - name: Install distro-signed QEMU user emulator for CPU profile acceptance
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static
+          qemu-x86_64-static --version
       - name: Actual clean Jammy inference, browser and resilience of extracted CPU candidate
         timeout-minutes: 12
         run: |
@@ -129,6 +148,7 @@ jobs:
           assert all(math.isfinite(x) for x in embed["embeddings"][0])
           print("PASS actual extracted candidate, clean Jammy userspace, network disabled, Paris and 384 finite dims")
           PY
+          python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-cpu-isa.py" --qemu "$(command -v qemu-x86_64-static)" --binary "$candidate" --embed "$temporary/embed.gguf"
           "$temporary/venv/bin/python" scripts/test-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
       - name: Verify candidate manifest and artifact layout
