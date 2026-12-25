@@ -1,6 +1,7 @@
 """Check the generated package against the binary and the packaging checkout."""
 import hashlib
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,31 @@ def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def test_cpu_dependency_boundary():
+    check = runpy.run_path(str(Path(__file__).with_name("verify-cpu-abi.py")))["cpu_dependencies"]
+    base = " (NEEDED) Shared library: [libc.so.6]"
+    assert check(base) == ["libc.so.6"]
+    negatives = [
+        base + "\n (NEEDED) Shared library: [libcuda.so.1]",
+        base + "\n (NEEDED) Shared library: [libvulkan.so.1]",
+        base + "\n (NEEDED) Shared library: [libamdhip64.so.6]",
+        base + "\n (NEEDED) Shared library: [unexpected.so]",
+        base + "\n (RPATH) Library rpath: [/cuda/stubs]",
+        base + "\n (RUNPATH) Library runpath: [/cuda/stubs]",
+        "",
+    ]
+    for text in negatives:
+        try:
+            check(text)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted synthetic invalid CPU dependency metadata")
+    print("synthetic CPU dependency allowlist negatives: PASS")
+
+
 def main():
+    test_cpu_dependency_boundary()
     binary, archive = (Path(value).resolve() for value in sys.argv[1:])
     checksum_file = archive.with_name(archive.name + ".sha256")
     assert checksum_file.read_text().split() == [digest(archive), archive.name]
@@ -31,6 +56,8 @@ def main():
         packaged = root / "burncloud"
         binary_sha = digest(binary)
         assert digest(packaged) == binary_sha
+        subprocess.run([sys.executable, "scripts/verify-cpu-abi.py", "--binary", str(packaged),
+                        "--dependencies-only"], check=True)
         assert run(str(packaged), "--version") == f"burncloud {version}"
         assert (root / "SHA256SUMS").read_text().split() == [binary_sha, "burncloud"]
         build_info = dict(line.split("=", 1) for line in (root / "BUILD-INFO").read_text().splitlines())

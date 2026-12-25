@@ -1,0 +1,55 @@
+name: CUDA compile preflight (no GPU)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/cuda-compile.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'scripts/fetch-cuda-redist.py'
+      - 'scripts/cuda-compile-preflight.sh'
+      - 'scripts/verify-cpu-abi.py'
+      - 'scripts/package-linux.sh'
+  pull_request:
+    paths:
+      - '.github/workflows/cuda-compile.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'scripts/fetch-cuda-redist.py'
+      - 'scripts/cuda-compile-preflight.sh'
+      - 'scripts/verify-cpu-abi.py'
+      - 'scripts/package-linux.sh'
+permissions:
+  contents: read
+jobs:
+  blackwell-compile-link:
+    # Standard public-repository CPU runner; no paid GPU/larger runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build-only prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils cmake clang libclang-dev
+          rustup toolchain install 1.92.0 --profile minimal
+          rustup override set 1.92.0
+          rustc --version
+          cmake --version
+          g++ --version
+          df -h .
+      - name: Fetch digest-verified NVIDIA redistributable build components
+        run: |
+          python3 scripts/fetch-cuda-redist.py --dest "$RUNNER_TEMP/burncloud-cuda13"
+      - name: Compile and link actual SM100/SM103 CUDA candidate, no execution
+        run: |
+          BURNCLOUD_CUDA_ROOT="$RUNNER_TEMP/burncloud-cuda13" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/burncloud-cuda-target" \
+            bash scripts/cuda-compile-preflight.sh
