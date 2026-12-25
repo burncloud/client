@@ -17,5 +17,16 @@ ZIP 必须恰好包含 tar、tar 的 SHA-256 文件与原 CI 的身份清单三�
 
 普通 Linux CPU CI 还使用 Python Playwright 1.62.0 与宿主机 Chromium/Chrome，对解压后的同一份候选程序在隔离浏览器和模型目录运行 `scripts/test-ui.py`。它验证真实固定 GGUF 的导入、错误摘要拒绝、预加载、文字/384 维向量、主题语言与历史、本机离线状态和窄屏布局；390px 模拟窗口不是 iOS Safari 真机。源码开发可传入已校验的两份测试权重与 Chromium 可执行路径重跑脚本，运行程序本身不需要 Python 或浏览器开发依赖。
 
+普通 Linux CPU CI 同时在解压候选上执行 `scripts/test-runtime-resilience.py`：等待队列设为 1，并发 16 轮流请求原生、OpenAI 与 Anthropic 本机 API，要求真实成功和正确 503 拒绝并存，元数据可读，真实流式客户端提前断开后恢复。然后实际 4 并发 30 秒文字/向量推理，零意外错误、每秒采样 RSS（不是精确峰值）、权重摘要复验、重启后真实文字/向量推理。每轮结果直接绑定候选清单和二进制 SHA。脚本也随包提供，在授权 Linux CPU 主机上先验证原 ZIP 后可以运行：
+
+```sh
+python3 scripts/test-runtime-resilience.py \
+  --binary ./burncloud --manifest ../release-candidate.json \
+  --chat /path/to/smollm2.gguf --embed /path/to/all-minilm.gguf \
+  --seconds 1200 --concurrency 4 --report ./resilience-new.json
+```
+
+需要固定摘要的两份权重和 Python 3.11+ 标准库，不读取用户模型库或外部服务，报告不覆盖已有文件。30 秒 CI 与 20 分钟实测分别记录；都不是生产 SLA 或独占性能基准，也不是 GPU/WAN 证据。
+
 3. 在授权的实际目标环境使用**同一份**制品执行验收：CPU/GPU（GPU需独立后端包和实际卸载/显存证据）、真实模型部署/推理、安装/跨版本升级回退、真实登录启动与注销策略、跨公网多源/续传/故障/校验/权限撤销及对标。直接与中继采样不能当链路流量。记录每项准确版本、硬件、网络、测试和制品摘要；不将跳过/模拟/同机回环视为对应实机通过。历史 0.2.0 测量数据明确独立。
 4. 只有实际验收通过且批准正式发布后，才从已验证的 main 版本创建不可变版本标签及正式 GitHub Release，并附**完全相同**的包、SHA-256 和 `release-candidate.json`。不要重新构建一个只同名不同哈希的包替换已测试的字节；回滚保留旧版完整制品和配置兼容说明。当前流程从不自动创建标签或发布 Release。

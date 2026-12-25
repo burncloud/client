@@ -45,6 +45,7 @@ def main():
         assert not (root / "docs/measurements.json").exists()
         assert (root / "scripts/benchmark-peer-receiver.py").read_bytes() == Path("scripts/benchmark-peer-receiver.py").read_bytes()
         assert (root / "scripts/verify-release-candidate.py").read_bytes() == Path("scripts/verify-release-candidate.py").read_bytes()
+        assert (root / "scripts/test-runtime-resilience.py").read_bytes() == Path("scripts/test-runtime-resilience.py").read_bytes()
         print(f"Package {version} verified: {binary_sha}")
 
 
