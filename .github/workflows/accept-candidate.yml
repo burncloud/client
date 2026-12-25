@@ -1,0 +1,107 @@
+name: Exact candidate transition
+on:
+  push:
+    paths:
+      - .github/workflows/accept-candidate.yml
+  pull_request:
+    paths:
+      - .github/workflows/accept-candidate.yml
+  workflow_dispatch:
+    inputs:
+      current_run:
+        description: GitHub main CI run containing the verified candidate
+        required: true
+        default: '51728415718'
+      current_source:
+        description: Exact candidate main source commit
+        required: true
+        default: 'a59ce2fa2f0c5f12d80ec7c636b7676835710a25'
+      current_archive_sha256:
+        description: Independently recorded candidate inner tar SHA-256
+        required: true
+        default: 'd06ae3a5475d9b5c607301fe5c3c75358f810e70c27d887e303085792eb29847'
+      current_version:
+        description: Candidate version
+        required: true
+        default: '0.3.2'
+      previous_run:
+        description: Frozen verified previous build run
+        required: true
+        default: '51706781717'
+      previous_source:
+        description: Previous exact source commit
+        required: true
+        default: 'fcae089e714c9d012a5b2ec5eb66433fade7ad71'
+      previous_archive_sha256:
+        description: Independently recorded previous inner tar SHA-256
+        required: true
+        default: '215d38dc41abeb5e3c2b3bce1fa39eefa5bf2817bbbfa660b98f6b2017f6fdb6'
+      previous_version:
+        description: Previous version
+        required: true
+        default: '0.3.1'
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  actual-cross-version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CURRENT_RUN: ${{ inputs.current_run || '51728415718' }}
+      CURRENT_SOURCE: ${{ inputs.current_source || 'a59ce2fa2f0c5f12d80ec7c636b7676835710a25' }}
+      CURRENT_ARCHIVE_SHA: ${{ inputs.current_archive_sha256 || 'd06ae3a5475d9b5c607301fe5c3c75358f810e70c27d887e303085792eb29847' }}
+      CURRENT_VERSION: ${{ inputs.current_version || '0.3.2' }}
+      PREVIOUS_RUN: ${{ inputs.previous_run || '51706781717' }}
+      PREVIOUS_SOURCE: ${{ inputs.previous_source || 'fcae089e714c9d012a5b2ec5eb66433fade7ad71' }}
+      PREVIOUS_ARCHIVE_SHA: ${{ inputs.previous_archive_sha256 || '215d38dc41abeb5e3c2b3bce1fa39eefa5bf2817bbbfa660b98f6b2017f6fdb6' }}
+      PREVIOUS_VERSION: ${{ inputs.previous_version || '0.3.1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate pinned candidate and rollback identities
+        run: |
+          [[ "$CURRENT_RUN" =~ ^[0-9]+$ && "$PREVIOUS_RUN" =~ ^[0-9]+$ ]]
+          [[ "$CURRENT_SOURCE" =~ ^[0-9a-f]{40}$ && "$PREVIOUS_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CURRENT_ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$PREVIOUS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$CURRENT_VERSION" != "$PREVIOUS_VERSION"
+          test "$CURRENT_RUN" != "$PREVIOUS_RUN"
+      - name: Download verified current candidate (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: burncloud-node-linux-x86_64
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CURRENT_RUN }}
+          path: ${{ runner.temp }}/candidate-current
+      - name: Download frozen previous candidate (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: burncloud-node-linux-x86_64
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PREVIOUS_RUN }}
+          path: ${{ runner.temp }}/candidate-previous
+      - name: Verify exact archived bytes and real cross-version systemd acceptance
+        timeout-minutes: 8
+        run: |
+          current_dir="$RUNNER_TEMP/candidate-current"
+          previous_dir="$RUNNER_TEMP/candidate-previous"
+          current="$current_dir/burncloud-node-$CURRENT_VERSION-linux-x86_64.tar.gz"
+          previous="$previous_dir/burncloud-node-$PREVIOUS_VERSION-linux-x86_64.tar.gz"
+          test "$(find "$current_dir" -mindepth 1 | wc -l)" = 3
+          python3 scripts/verify-release-candidate.py --archive "$current" --checksum "$current.sha256" --manifest "$current_dir/release-candidate.json" --source-sha "$CURRENT_SOURCE" --version "$CURRENT_VERSION" --archive-sha256 "$CURRENT_ARCHIVE_SHA" --run-id "$CURRENT_RUN"
+          if [[ -f "$previous_dir/release-candidate.json" ]]; then
+            test "$(find "$previous_dir" -mindepth 1 | wc -l)" = 3
+            python3 scripts/verify-release-candidate.py --archive "$previous" --checksum "$previous.sha256" --manifest "$previous_dir/release-candidate.json" --source-sha "$PREVIOUS_SOURCE" --version "$PREVIOUS_VERSION" --archive-sha256 "$PREVIOUS_ARCHIVE_SHA" --run-id "$PREVIOUS_RUN"
+          else
+            # Historic 0.3.1 artifacts predate the candidate JSON; verify
+            # against the independently frozen archive SHA and BUILD-INFO.
+            test "$PREVIOUS_VERSION" = '0.3.1'
+            test "$(find "$previous_dir" -mindepth 1 | wc -l)" = 2
+            python3 scripts/verify-release-candidate.py --archive "$previous" --checksum "$previous.sha256" --source-sha "$PREVIOUS_SOURCE" --version "$PREVIOUS_VERSION" --archive-sha256 "$PREVIOUS_ARCHIVE_SHA"
+          fi
+          bash deploy/test-user-systemd.sh "$current" "$previous" "$PREVIOUS_ARCHIVE_SHA"
