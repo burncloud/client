@@ -11,15 +11,15 @@ on:
       current_run:
         description: GitHub main CI run containing the verified candidate
         required: true
-        default: '51728415718'
+        default: '51737237412'
       current_source:
         description: Exact candidate main source commit
         required: true
-        default: 'a59ce2fa2f0c5f12d80ec7c636b7676835710a25'
+        default: '05b286cb086b3d3c2308aa271758393246abb083'
       current_archive_sha256:
         description: Independently recorded candidate inner tar SHA-256
         required: true
-        default: 'd06ae3a5475d9b5c607301fe5c3c75358f810e70c27d887e303085792eb29847'
+        default: 'eee031d3eb05bf55cc520026ee690900cf2b4bcbf4389deaab8f9c75dd5890d3'
       current_version:
         description: Candidate version
         required: true
@@ -51,9 +51,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CURRENT_RUN: ${{ inputs.current_run || '51728415718' }}
-      CURRENT_SOURCE: ${{ inputs.current_source || 'a59ce2fa2f0c5f12d80ec7c636b7676835710a25' }}
-      CURRENT_ARCHIVE_SHA: ${{ inputs.current_archive_sha256 || 'd06ae3a5475d9b5c607301fe5c3c75358f810e70c27d887e303085792eb29847' }}
+      CURRENT_RUN: ${{ inputs.current_run || '51737237412' }}
+      CURRENT_SOURCE: ${{ inputs.current_source || '05b286cb086b3d3c2308aa271758393246abb083' }}
+      CURRENT_ARCHIVE_SHA: ${{ inputs.current_archive_sha256 || 'eee031d3eb05bf55cc520026ee690900cf2b4bcbf4389deaab8f9c75dd5890d3' }}
       CURRENT_VERSION: ${{ inputs.current_version || '0.3.2' }}
       PREVIOUS_RUN: ${{ inputs.previous_run || '51706781717' }}
       PREVIOUS_SOURCE: ${{ inputs.previous_source || 'fcae089e714c9d012a5b2ec5eb66433fade7ad71' }}
