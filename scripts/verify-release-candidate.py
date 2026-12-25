@@ -5,7 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import tarfile
+import tempfile
+import zipfile
 
 
 def file_sha(path):
@@ -62,19 +65,65 @@ def verify(archive, checksum, source, version, expected_archive):
     return {'version':version,'source_sha':source,'archive_sha256':actual,'binary_sha256':binary,'archive_bytes':archive.stat().st_size,'packaging_tree':'clean','result':'bytes-verified','note':'Verifies package identity and integrity, not runtime, GPU, WAN, or launch approval.'}
 
 
+def verify_manifest(path, expected):
+    require(path.is_file() and path.stat().st_size <= 8192, 'missing or oversized candidate manifest')
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), 'duplicate candidate manifest field')
+        return dict(pairs)
+    manifest = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
+    require(json.dumps(manifest, sort_keys=True) == json.dumps(expected, sort_keys=True),
+            'candidate manifest differs from independently verified bytes or run')
+
+
+def verify_artifact(artifact, artifact_sha, source, version, archive_sha, run_id):
+    require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version), 'expected a version')
+    require(re.fullmatch(r'[0-9]+', run_id), 'invalid workflow run ID')
+    require(re.fullmatch(r'[0-9a-f]{64}', artifact_sha), 'expected independently recorded artifact SHA-256')
+    require(artifact.is_file() and artifact.stat().st_size <= 256 * 1024 * 1024, 'missing or oversized artifact ZIP')
+    require(file_sha(artifact) == artifact_sha, 'artifact ZIP digest mismatch')
+    root = f'burncloud-node-{version}-linux-x86_64.tar.gz'
+    limits = {root: 256 * 1024 * 1024, root + '.sha256': 4096, 'release-candidate.json': 8192}
+    with tempfile.TemporaryDirectory(prefix='burncloud-artifact-') as tmp, zipfile.ZipFile(artifact) as outer:
+        entries = outer.infolist()
+        require(len(entries) == len(limits) and {i.filename for i in entries} == set(limits),
+                'artifact must contain exactly archive, checksum, candidate manifest')
+        for entry in entries:
+            require(not entry.is_dir() and entry.file_size <= limits[entry.filename],
+                    'oversized or invalid artifact member')
+            # Copy known names into new regular files; do not extract arbitrary ZIP paths.
+            with outer.open(entry) as src, (Path(tmp) / entry.filename).open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+        expected = verify(Path(tmp) / root, Path(tmp) / (root + '.sha256'), source, version, archive_sha)
+        expected['ci_run_id'] = run_id
+        verify_manifest(Path(tmp) / 'release-candidate.json', expected)
+    return expected
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--archive',type=Path,required=True)
-    p.add_argument('--checksum',type=Path,required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--archive',type=Path)
+    mode.add_argument('--artifact-zip',type=Path,help='verify the original downloaded CI artifact')
+    p.add_argument('--checksum',type=Path)
+    p.add_argument('--manifest',type=Path)
+    p.add_argument('--artifact-sha256',help='independent outer ZIP digest from GitHub')
     p.add_argument('--source-sha',required=True)
     p.add_argument('--version',required=True)
     p.add_argument('--archive-sha256',required=True)
     p.add_argument('--run-id', help='optional GitHub Actions run number; this is a reference, not a signature')
     args=p.parse_args()
-    record=verify(args.archive,args.checksum,args.source_sha,args.version,args.archive_sha256)
-    if args.run_id is not None:
-        require(re.fullmatch(r'\d+', args.run_id), 'invalid workflow run ID')
-        record['ci_run_id']=args.run_id
+    if args.artifact_zip is not None:
+        require(args.checksum is None and args.manifest is None, 'ZIP mode verifies its bundled checksum and manifest')
+        require(args.artifact_sha256 is not None and args.run_id is not None, 'ZIP mode requires artifact SHA-256 and run ID')
+        record=verify_artifact(args.artifact_zip,args.artifact_sha256,args.source_sha,args.version,args.archive_sha256,args.run_id)
+    else:
+        require(args.checksum is not None and args.artifact_sha256 is None, 'archive mode requires checksum, not ZIP digest')
+        record=verify(args.archive,args.checksum,args.source_sha,args.version,args.archive_sha256)
+        if args.run_id is not None:
+            require(re.fullmatch(r'[0-9]+', args.run_id), 'invalid workflow run ID')
+            record['ci_run_id']=args.run_id
+        if args.manifest is not None:
+            verify_manifest(args.manifest,record)
     print(json.dumps(record,indent=2))
 
 

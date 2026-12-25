@@ -84,8 +84,29 @@ jobs:
           curl -fLsS --retry 2 --max-time 180 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$pin" -o "$fixture"
           printf '%s  %s\n' "$pin" "$fixture" | sha256sum -c
           python3 scripts/test-benchmark-peer.py --binary target/release/burncloud --fixture "$fixture" --sha256 "$pin"
+      - name: Verify candidate manifest and artifact layout
+        run: |
+          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          python3 scripts/test-release-artifact.py "$1" "$1.sha256" dist/release-candidate.json
       - uses: actions/upload-artifact@v4
         with:
           name: burncloud-node-linux-x86_64
-          path: dist/burncloud-node-*-linux-x86_64.tar.gz*
+          path: |
+            dist/burncloud-node-*-linux-x86_64.tar.gz*
+            dist/release-candidate.json
           if-no-files-found: error
+      - name: Download just-uploaded candidate for round-trip verification
+        uses: actions/download-artifact@v4
+        with:
+          name: burncloud-node-linux-x86_64
+          path: ${{ runner.temp }}/burncloud-uploaded-candidate
+      - name: Verify uploaded candidate contains the original three files
+        run: |
+          directory="$RUNNER_TEMP/burncloud-uploaded-candidate"
+          test "$(find "$directory" -mindepth 1 | wc -l)" = 3
+          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          cmp "$1" "$directory/$(basename "$1")"
+          cmp "$1.sha256" "$directory/$(basename "$1").sha256"
+          cmp dist/release-candidate.json "$directory/release-candidate.json"
