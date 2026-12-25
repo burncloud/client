@@ -188,23 +188,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
+        id: cpu_candidate_upload
         with:
           name: burncloud-node-linux-x86_64
           path: |
             dist/burncloud-node-*-linux-x86_64.tar.gz*
             dist/release-candidate.json
           if-no-files-found: error
-      - name: Download just-uploaded candidate for round-trip verification
-        uses: actions/download-artifact@v4
-        with:
-          name: burncloud-node-linux-x86_64
-          path: ${{ runner.temp }}/burncloud-uploaded-candidate
-      - name: Verify uploaded candidate contains the original three files
-        run: |
-          directory="$RUNNER_TEMP/burncloud-uploaded-candidate"
-          test "$(find "$directory" -mindepth 1 | wc -l)" = 3
-          set -- dist/burncloud-node-*-linux-x86_64.tar.gz
-          test "$#" = 1
-          cmp "$1" "$directory/$(basename "$1")"
-          cmp "$1.sha256" "$directory/$(basename "$1").sha256"
-          cmp dist/release-candidate.json "$directory/release-candidate.json"
+      - name: Test bounded exact-ID artifact readback without credentials or network
+        run: python3 scripts/test-verify-uploaded-candidate.py
+      - name: Verify exact just-uploaded ZIP and original three files (bounded readback)
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.cpu_candidate_upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.cpu_candidate_upload.outputs.artifact-digest }}
+        run: python3 scripts/verify-uploaded-candidate.py --dist dist
