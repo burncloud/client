@@ -6,6 +6,8 @@ mod cli;
 mod compat;
 mod config;
 #[cfg(feature = "inference")]
+mod cpu;
+#[cfg(feature = "inference")]
 mod direct;
 #[cfg(feature = "inference")]
 mod engine;
@@ -41,6 +43,8 @@ fn base_url() -> String {
 }
 
 async fn serve() -> Result<()> {
+    #[cfg(feature = "inference")]
+    cpu::require_inference_cpu()?;
     let url = reqwest::Url::parse(&base_url()).context("invalid BURNCLOUD_HOST")?;
     ensure!(
         url.scheme() == "http"

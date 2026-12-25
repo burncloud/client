@@ -44,6 +44,7 @@ pub struct Infer {
 
 impl Infer {
     pub async fn run(self) -> Result<()> {
+        crate::cpu::require_inference_cpu()?;
         let mut text = self.input.join(" ");
         if self.input.is_empty() && !io::stdin().is_terminal() {
             io::stdin()

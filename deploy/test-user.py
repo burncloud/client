@@ -183,6 +183,27 @@ def exercise(root, source, manager):
     process = manager.node
     run("install", source)
     assert process is manager.node
+    # The staged candidate rejects CPU capability before the current program
+    # or active service can be switched/restarted. Actual restricted-CPU
+    # check-cpu is exercised separately by test-cpu-isa.py.
+    import shlex
+    blocked = root / "incompatible-candidate"
+    blocked.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = check-cpu ]; then echo 'CPU rejected' >&2; exit 1; fi\n"
+        f"exec {shlex.quote(str(source))} \"$@\"\n")
+    blocked.chmod(0o700)
+    unit_before = manager.unit.read_bytes()
+    current_before = os.readlink(manager.binary)
+    backup = manager.binary.with_name("previous")
+    assert not backup.exists() and not backup.is_symlink()
+    run("install", blocked, expect=False)
+    assert manager.node is process and process.poll() is None and manager.enabled
+    assert os.readlink(manager.binary) == current_before and digest(manager.binary) == checksum
+    assert manager.unit.read_bytes() == unit_before
+    assert not backup.exists() and not backup.is_symlink()
+    assert not (manager.binary.parent / "releases" / digest(blocked)).exists()
+    print("CPU preflight refusal preserves active process, unit and links")
     fd = os.open(manager.binary.parent, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -214,6 +235,24 @@ def exercise(root, source, manager):
     run("status")
     run("rollback")
     assert digest(manager.binary) == alternate
+    # Explicitly inject a managed but CPU-incompatible rollback target in this
+    # isolated fixture. The rejected rollback may not change the active PID,
+    # executable or either managed link.
+    saved = os.readlink(backup)
+    bad_target = "releases/" + digest(blocked)
+    shutil.copyfile(blocked, manager.binary.parent / bad_target)
+    (manager.binary.parent / bad_target).chmod(0o700)
+    backup.unlink()
+    backup.symlink_to(bad_target)
+    process = manager.node
+    current_before = os.readlink(manager.binary)
+    run("rollback", expect=False)
+    assert manager.node is process and process.poll() is None and manager.enabled
+    assert os.readlink(manager.binary) == current_before and digest(manager.binary) == alternate
+    assert os.readlink(backup) == bad_target and manager.unit.read_bytes() == unit_before
+    backup.unlink()
+    backup.symlink_to(saved)
+    print("CPU preflight refusal preserves active service on incompatible rollback")
     manager.binary.with_name("previous").write_bytes(b"broken backup")
     run("rollback", expect=False)
     run("status")

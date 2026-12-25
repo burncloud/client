@@ -143,6 +143,7 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new() -> Result<Self> {
+        crate::cpu::require_inference_cpu()?;
         let mut backend = LlamaBackend::init()?;
         if crate::config::var_os("BURNCLOUD_DEBUG").is_none() {
             backend.void_logs();

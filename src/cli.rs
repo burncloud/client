@@ -29,6 +29,8 @@ struct Cli {
 enum Command {
     /// Start the HTTP server
     Serve,
+    /// Check this executable’s inference CPU requirements without opening a model or server
+    CheckCpu,
     /// Run a local GGUF directly in this process. No server, store or network
     #[cfg(feature = "inference")]
     Infer(crate::direct::Infer),
@@ -195,6 +197,15 @@ pub async fn run() -> Result<()> {
     if let Command::Infer(args) = command {
         return args.run().await;
     }
+    if matches!(command, Command::CheckCpu) {
+        #[cfg(feature = "inference")]
+        crate::cpu::require_inference_cpu()?;
+        println!(
+            "CPU preflight passed (inference={})",
+            cfg!(feature = "inference")
+        );
+        return Ok(());
+    }
     if matches!(command, Command::Serve) {
         return crate::serve().await;
     }
@@ -237,7 +248,7 @@ async fn dispatch(client: &Client, command: Command) -> Result<()> {
     match command {
         #[cfg(feature = "inference")]
         Command::Infer(_) => unreachable!(),
-        Command::Serve => unreachable!(),
+        Command::Serve | Command::CheckCpu => unreachable!(),
         Command::Create { model, file } => create(client, &model, &file).await?,
         Command::Run(args) => run_model(client, args).await?,
         Command::Deploy(args) => args.execute(client).await?,
