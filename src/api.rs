@@ -45,6 +45,10 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
                 "inference":cfg!(feature="inference"),"gpu_offload_supported":gpu_offload_supported}))
             }),
         )
+        .route(
+            "/api/recommendations",
+            get(move || async move { Json(crate::hardware::snapshot(Some(gpu_offload_supported)).await) }),
+        )
         .route("/api/tags", get(list))
         .route("/api/ps", get(ps))
         .route(

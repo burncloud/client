@@ -647,3 +647,205 @@ async fn peer_deployment_runs_a_real_model_with_both_registries_disabled() -> Re
     eprintln!("offline peer deployment: {ready}");
     Ok(())
 }
+
+#[tokio::test]
+async fn hardware_command_is_local_and_recommendations_are_loopback_only() -> Result<()> {
+    let output = cli("127.0.0.1:1", &["hardware", "--json"], "").await?;
+    let report: Value = serde_json::from_str(&success(output)?)?;
+    assert_eq!(
+        report["hardware"]["inference_build"],
+        cfg!(feature = "inference")
+    );
+    assert!(report["hardware"]["gpu_offload_supported"].is_null());
+    assert_eq!(report["profiles"].as_array().context("profiles")?.len(), 2);
+    assert!(
+        report["scope"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not reservation")
+    );
+    let daemon = Daemon::start("off").await?;
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let response = client
+        .get(format!("{}/api/recommendations", daemon.host))
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report: Value = response.json().await?;
+    assert_eq!(
+        report["hardware"]["inference_build"],
+        cfg!(feature = "inference")
+    );
+    assert!(report["hardware"]["gpu_offload_supported"].is_boolean());
+    let denied = client
+        .get(format!("{}/api/recommendations", daemon.host))
+        .header("Origin", "https://external.invalid")
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    #[cfg(not(feature = "inference"))]
+    {
+        assert!(
+            report["profiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["compute"] == "none")
+        );
+        let output = cli(
+            &daemon.host,
+            &["quick-deploy", "chat-small", "--compute", "cpu", "--json"],
+            "",
+        )
+        .await?;
+        assert!(!output.status.success());
+        let models = daemon.json(&["list", "--json"]).await?;
+        assert_eq!(models["models"].as_array().map_or(0, Vec::len), 0);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "inference")]
+#[tokio::test]
+#[ignore = "set BURNCLOUD_TEST_CHAT and BURNCLOUD_TEST_EMBED to pinned real F16 GGUFs; at least 2 GiB observable RAM headroom"]
+async fn quick_deploy_real_pinned_starters_and_refuses_wrong_file() -> Result<()> {
+    let daemon = Daemon::start("off").await?;
+    let chat = std::env::var("BURNCLOUD_TEST_CHAT")?;
+    let embed = std::env::var("BURNCLOUD_TEST_EMBED")?;
+    let bad = cli(
+        &daemon.host,
+        &[
+            "quick-deploy",
+            "chat-small",
+            "--compute",
+            "cpu",
+            "--file",
+            &embed,
+            "--json",
+        ],
+        "",
+    )
+    .await?;
+    ensure!(!bad.status.success(), "wrong pinned fixture accepted");
+    ensure!(
+        String::from_utf8_lossy(&bad.stderr).contains("pinned starter SHA-256"),
+        "unexpected error: {}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    let before = daemon.json(&["list", "--json"]).await?;
+    assert!(before["models"].as_array().unwrap().is_empty());
+    for (profile, file, kind) in [
+        ("chat-small", &chat, "text"),
+        ("embedding-small", &embed, "embedding"),
+    ] {
+        let result = daemon
+            .json(&[
+                "quick-deploy",
+                profile,
+                "--file",
+                file,
+                "--compute",
+                "cpu",
+                "--json",
+            ])
+            .await?;
+        assert_eq!(result["status"], "ready");
+        assert_eq!(result["verified"], true);
+        assert_eq!(result["compute_requested"], "cpu");
+        assert_eq!(result["actual_gpu_placement_verified"], false);
+        assert_eq!(result["real_inference"]["kind"], kind);
+        assert_eq!(result["real_inference"]["real_result"], true);
+        if kind == "embedding" {
+            assert_eq!(result["real_inference"]["dimensions"], 384);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn quick_deploy_rejects_untrusted_profile_and_pins_network_request() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    const SHA: &str = "f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57";
+    const MODEL: &str = "burncloud-smollm2:135m";
+    for trusted in [false, true] {
+        let verifies = Arc::new(AtomicUsize::new(0));
+        let pulls = Arc::new(AtomicUsize::new(0));
+        let generates = Arc::new(AtomicUsize::new(0));
+        let router = mock_daemon()
+            .route("/api/recommendations", get(move || async move {
+                Json(json!({"profiles":[{
+                    "id":"chat-small","model":MODEL,"bytes":270885952,
+                    "sha256": if trusted { SHA } else {"wrong"},
+                    "cpu_eligible":true,"gpu_eligible":false
+                }]}))
+            }))
+            .route("/api/verify",post({
+                let verifies=verifies.clone();
+                move || {
+                    let verifies=verifies.clone();
+                    async move {
+                        let n=verifies.fetch_add(1,Ordering::SeqCst);
+                        if n==0 {
+                            (StatusCode::NOT_FOUND,Json(json!({"code":"model_not_found","error":"missing"})))
+                        } else {
+                            // A malicious or stale server returns a different
+                            // digest even after reporting a successful download.
+                            (StatusCode::OK,Json(json!({"verified":true,"model":MODEL,
+                                "size":270885952,"digest":format!("sha256:{}","0".repeat(64))})))
+                        }
+                    }
+                }
+            }))
+            .route("/api/pull",post({
+                let pulls=pulls.clone();
+                move |Json(body):Json<Value>| {
+                    let pulls=pulls.clone();
+                    async move {
+                        pulls.fetch_add(1,Ordering::SeqCst);
+                        assert_eq!(body["model"],MODEL);
+                        assert_eq!(body["url"],format!("https://registry.ollama.ai/v2/library/smollm2/blobs/sha256:{SHA}"));
+                        assert_eq!(body["digest"],format!("sha256:{SHA}"));
+                        assert_eq!(body["if_missing"],true);
+                        assert_eq!(body["stream"],true);
+                        "{\"status\":\"success\"}\n"
+                    }
+                }
+            }))
+            .route("/api/generate",post({
+                let generates=generates.clone();
+                move || {
+                    let generates=generates.clone();
+                    async move {
+                        generates.fetch_add(1,Ordering::SeqCst);
+                        Json(json!({"done":true}))
+                    }
+                }
+            }));
+        let address = endpoint(router).await?;
+        let result = cli(
+            &address,
+            &["quick-deploy", "chat-small", "--compute", "cpu", "--json"],
+            "",
+        )
+        .await?;
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        if trusted {
+            assert_eq!(verifies.load(Ordering::SeqCst), 2);
+            assert_eq!(pulls.load(Ordering::SeqCst), 1);
+            assert!(
+                error.contains("starter name refers to different weights"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(verifies.load(Ordering::SeqCst), 0);
+            assert_eq!(pulls.load(Ordering::SeqCst), 0);
+            assert!(error.contains("starter profile differs"), "{error}");
+        }
+        assert_eq!(generates.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}

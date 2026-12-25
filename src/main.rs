@@ -11,6 +11,7 @@ mod cpu;
 mod direct;
 #[cfg(feature = "inference")]
 mod engine;
+mod hardware;
 mod modelfile;
 mod options;
 mod p2p;
