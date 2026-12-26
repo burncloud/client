@@ -83,5 +83,21 @@ class LockedNoticeTests(unittest.TestCase):
             self.read()
 
 
+class NativeGraphTests(unittest.TestCase):
+    def test_host_specific_build_dependency_is_added_on_cross_check(self):
+        base = {('walkdir', '2.5.1'), ('same-file', '1.0.6')}
+        expected = base | {('winapi-util', '0.1.11')}
+        self.assertEqual(NOTICES.native_graph(base, False), expected)
+        self.assertEqual(NOTICES.native_graph(expected, True), expected)
+
+    def test_native_graph_drift_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, 'native Windows host dependency graph changed'):
+            NOTICES.native_graph({('walkdir', '2.5.1')}, True)
+
+    def test_new_native_dependencies_are_not_filtered_out(self):
+        extra = NOTICES.WINDOWS_HOST_ONLY | {('new-dependency', '1.0.0')}
+        self.assertEqual(NOTICES.native_graph(extra, True), extra)
+
+
 if __name__ == '__main__':
     unittest.main()

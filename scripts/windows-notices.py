@@ -7,12 +7,18 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import sys
 import tarfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = 'x86_64-pc-windows-msvc'
 OUTPUT = ROOT / 'WINDOWS-THIRD-PARTY-NOTICES.txt'
+# Cargo tree evaluates build dependencies on the *host*, not just TARGET.
+# Native Windows 1.92.0 includes winapi-util via the locked llama.cpp build
+# walkdir/same-file dependencies; a Linux-host cross-target tree omits it.
+# This set was observed in native CI, not inferred from the entire lockfile.
+WINDOWS_HOST_ONLY = {('winapi-util', '0.1.11')}
 NAME = re.compile(r'^([\w.-]+) v([\w.+-]+)')
 NOTICE = re.compile(r'^(license|licence|copying|notice|copyright)([._-].*|$)', re.I)
 
@@ -60,6 +66,14 @@ def locked_notice_files(package, lock):
     return sorted(notices.items(), key=lambda entry: entry[0].as_posix())
 
 
+def native_graph(target, native_windows):
+    if native_windows and not WINDOWS_HOST_ONLY <= target:
+        raise ValueError('native Windows host dependency graph changed; review locked notices')
+    # Preserve every dependency reported by Cargo. The reviewed native-only
+    # entries make a Linux-host reproduction produce the same complete list.
+    return target | WINDOWS_HOST_ONLY
+
+
 def render():
     existing = set(re.findall(r'^([\w.-]+) v([\w.+-]+) \|',
                               (ROOT / 'THIRD-PARTY-NOTICES.txt').read_text(encoding='utf-8'), re.M))
@@ -67,6 +81,7 @@ def render():
               '-e', 'normal,build', '--prefix', 'none', '--format', '{p}').splitlines()
               if (match := NAME.match(line)) and match[1] != 'burncloud-node'}
     assert target, 'empty Windows dependency graph'
+    target = native_graph(target, sys.platform == 'win32')
     metadata = json.loads(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', TARGET))
     packages = {(p['name'], p['version']):p for p in metadata['packages']}
     missing = sorted(target - existing)

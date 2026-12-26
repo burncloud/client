@@ -3,7 +3,7 @@ BurnCloud Node | Windows x64 CPU pilot supplementary third-party notices
 Read alongside THIRD-PARTY-NOTICES.txt (includes Rust 1.92 standard library and llama.cpp).
 Generated from exact locked Windows-normal/build Cargo graph and package-supplied license files.
 This supplemental list does not cover Windows system libraries or CUDA GPU redistribution.
-Windows graph: 318 packages; 25 additional versions.
+Windows graph: 319 packages; 26 additional versions.
 
 Package | Declared license | Exact package notice file(s)
 
@@ -14,24 +14,25 @@ ipconfig v0.3.5 | MIT OR Apache-2.0 | W005 (LICENSE-APACHE), W006 (LICENSE-MIT)
 once_cell_polyfill v1.70.2 | MIT OR Apache-2.0 | W001 (LICENSE-APACHE), W002 (LICENSE-MIT)
 schannel v0.1.31 | MIT | W007 (LICENSE.md)
 widestring v1.2.1 | MIT OR Apache-2.0 | W008 (LICENSE-APACHE), W009 (LICENSE-MIT)
-windows v0.62.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-collections v0.3.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-core v0.62.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-future v0.3.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-implement v0.60.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-interface v0.59.3 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-link v0.101.0 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-link v0.2.1 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-numerics v0.3.1 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-registry v0.101.0 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-result v0.101.0 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-result v0.4.1 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-strings v0.101.0 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-strings v0.5.1 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-sys v0.101.0 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-sys v0.61.2 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-windows-threading v0.2.1 | MIT OR Apache-2.0 | W010 (license-apache-2.0), W011 (license-mit)
-wmi v0.18.4 | MIT OR Apache-2.0 | W012 (LICENSE-APACHE), W013 (LICENSE-MIT)
+winapi-util v0.1.11 | Unlicense OR MIT | W010 (COPYING), W011 (LICENSE-MIT)
+windows v0.62.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-collections v0.3.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-core v0.62.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-future v0.3.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-implement v0.60.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-interface v0.59.3 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-link v0.101.0 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-link v0.2.1 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-numerics v0.3.1 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-registry v0.101.0 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-result v0.101.0 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-result v0.4.1 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-strings v0.101.0 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-strings v0.5.1 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-sys v0.101.0 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-sys v0.61.2 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+windows-threading v0.2.1 | MIT OR Apache-2.0 | W012 (license-apache-2.0), W013 (license-mit)
+wmi v0.18.4 | MIT OR Apache-2.0 | W014 (LICENSE-APACHE), W015 (LICENSE-MIT)
 
 ===== W001 | Original SHA-256 c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08 =====
 
@@ -937,7 +938,37 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-===== W010 | Original SHA-256 c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b =====
+===== W010 | Original SHA-256 01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f =====
+
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+===== W011 | Original SHA-256 cb3c929a05e6cbc9de9ab06a4c57eeb60ca8c724bef6c138c87d3a577e27aa14 =====
+
+The MIT License (MIT)
+
+Copyright (c) 2017 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+===== W012 | Original SHA-256 c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b =====
 
                                  Apache License
                            Version 2.0, January 2004
@@ -1141,7 +1172,7 @@ SOFTWARE.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-===== W011 | Original SHA-256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383 =====
+===== W013 | Original SHA-256 c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383 =====
 
     MIT License
 
@@ -1165,7 +1196,7 @@ SOFTWARE.
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
 
-===== W012 | Original SHA-256 7cfd738c53d61c79f07e348f622bf7707c9084237054d37fbe07788a75f5881c =====
+===== W014 | Original SHA-256 7cfd738c53d61c79f07e348f622bf7707c9084237054d37fbe07788a75f5881c =====
 
                               Apache License
                         Version 2.0, January 2004
@@ -1369,7 +1400,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-===== W013 | Original SHA-256 36516aefdc84c5d5a1e7485425913a22dbda69eb1930c5e84d6ae4972b5194b9 =====
+===== W015 | Original SHA-256 36516aefdc84c5d5a1e7485425913a22dbda69eb1930c5e84d6ae4972b5194b9 =====
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
