@@ -22,6 +22,17 @@ fn isolated(root: &Path, addr: &str) -> Command {
         .env("BURNCLOUD_NUM_THREAD", "1")
         .env("TOKIO_WORKER_THREADS", "2")
         .kill_on_drop(true);
+    // Windows Winsock providers use the OS directory to load their DLLs.
+    // The isolated child still must not inherit credentials, proxy settings
+    // or the user's PATH. Retain only the essential system root and set the
+    // profile to the same fresh directory as HOME.
+    #[cfg(windows)]
+    {
+        let system_root = std::env::var_os("SystemRoot").expect("Windows requires SystemRoot");
+        cmd.env("SystemRoot", &system_root)
+            .env("WINDIR", &system_root)
+            .env("USERPROFILE", root);
+    }
     cmd
 }
 
