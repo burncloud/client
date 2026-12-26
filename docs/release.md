@@ -21,6 +21,10 @@ CPU 发行包的构建主机与目标用户空间分开：保留标准 GitHub-ho
 
 独立的 `CUDA compile preflight (no GPU)` 工作流使用标准 Ubuntu 24.04 CPU runner、Rust 1.92 以及 NVIDIA 官方 CUDA 13.0.2 组件归档（固定 release manifest SHA-256 和各组件 SHA-256）。不安装驱动，不启动 GPU 候选程序，不发布 GPU 包；使用 `--features cuda` 实际编译/链接，明确生成并检查 SM89/SM100/SM103 三种原生 cubin，分别对应 RTX 4090 类 Ada、B200/B300 类 Blackwell 设备。检查 ELF 的真实 NVIDIA 驱动依赖且无运行时 stub 搜索路径，并验证 CUDA 可执行文件不能以 CPU 包名发布。此预检只证明编译、链接和所列二进制架构存在，不证明模型推理、性能、显存、驱动兼容或多 GPU 实机。CUDA 驱动/库不随 CPU 压缩包分发。
 
+#### 可选内部加密测试制品（未启用时仅编译）
+
+仅在当前 main 手动触发 CUDA compile preflight 工作流并传入授权测试接收方的一次性 RSA 3072 位或以上公有 X.509 证书（PEM 的 base64，**永远不要提交或输入私钥**），或 main push 中新增/轮换 `ci/private-cuda-recipient.pem` 的单次授权公有证书时，编译、native cubin 检查及 CPU 包拒绝均通过后才生成内部加密制品。仅上传 CMS AuthEnvelopedData AES-256-GCM、RSA-OAEP SHA-256 密文和 transport.json，不上传明文 ELF、工具链、驱动、stub 或模型；按原 artifact ID 和 ZIP SHA-256 独立回读两个文件，逐字节核对。通常 push/PR 检查不开启加密制品；只有上述 main 证书发生变化才自动触发一次，后续保持同一证书的 main push 不会再次上传。未授权接收方不会得到明文 GPU 二进制。保留 3 天，非正式 release。不得公开传递解密文件；仅在已授权隔离测试中依适用许可使用，并核对 SOURCE/TREE/run ID、证书指纹、密文和内包摘要、ELF SHA256 及适用许可。当接收者持有保留在授权环境中的私钥时，可使用 OpenSSL CMS 解密；先检查密文摘要，再在私有临时目录执行 `openssl cms -decrypt -binary -inform DER -in candidate.cms -recip recipient.pem -inkey recipient.key -out candidate.tar.gz`，退出码非零立即停止且不使用输出；核验内包及已列清单后才使用。加密运输成功也仅是编译候选交付，不代表 GPU 运行验收。
+
 ### 授权物理 NVIDIA GPU 验收（独立于编译预检）
 
 `python3 scripts/test-gpu-acceptance.py` 只在明确授权的非生产 Linux x86-64 GPU 主机运行：需要实际可执行 CUDA 候选、独立获知的源码 SHA 与 ELF SHA-256、选定的单张物理 GPU UUID、现有 NVIDIA 驱动与 `nvidia-smi`，以及两份按脚本固定 SHA-256 校验的本地 GGUF。CPU 发行包不能通过 CUDA 预检；普通 CI 仅运行证据解析反例与真实 CPU ELF 拒绝，不执行 GPU 测试。不要在生产机、共享客户 GPU 或未经授权主机尝试，也不安装驱动、不自动下载权重、不使用 registry/P2P/外部 API。

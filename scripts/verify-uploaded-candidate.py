@@ -69,11 +69,11 @@ def api_headers(token):
             'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'BurnCloud-Node-CI-readback'}
 
 
-def metadata(opener, endpoint, headers, artifact_id, run_id, zip_sha):
+def metadata(opener, endpoint, headers, artifact_id, run_id, zip_sha, artifact_name="burncloud-node-linux-x86_64"):
     with open_response(opener, urllib.request.Request(endpoint, headers=headers)) as response:
         data = json.loads(read_bounded(response, 64 * 1024))
     require(data.get('id') == int(artifact_id), 'artifact identity mismatch')
-    require(data.get('name') == 'burncloud-node-linux-x86_64', 'artifact name mismatch')
+    require(data.get('name') == artifact_name, 'artifact name mismatch')
     require(data.get('expired') is False, 'artifact expired or expiration unknown')
     require((data.get('workflow_run') or {}).get('id') == int(run_id), 'artifact run mismatch')
     if not data.get('digest') or data.get('size_in_bytes') == 0:
@@ -118,12 +118,13 @@ def stream_zip(opener, endpoint, headers, target, expected_size):
         raise ReadbackUnavailable('incomplete artifact ZIP transfer')
 
 
-def fetch_exact(endpoint, token, artifact_id, run_id, zip_sha, target):
+def fetch_exact(endpoint, token, artifact_id, run_id, zip_sha, target, artifact_name=None):
     opener = urllib.request.build_opener(NoRedirect())
     headers = api_headers(token)
     for attempt in range(len(DELAYS) + 1):
         try:
-            size = metadata(opener, endpoint, headers, artifact_id, run_id, zip_sha)
+            size = (metadata(opener, endpoint, headers, artifact_id, run_id, zip_sha) if artifact_name is None
+                    else metadata(opener, endpoint, headers, artifact_id, run_id, zip_sha, artifact_name))
             stream_zip(opener, endpoint, headers, target, size)
             require(digest(target) == zip_sha, 'raw downloaded artifact ZIP digest mismatch')
             return
