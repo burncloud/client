@@ -20,6 +20,13 @@ jobs:
           rustup toolchain install 1.92.0 --profile minimal --component clippy,rustfmt
           rustup override set 1.92.0
       - run: cargo fmt --all -- --check
+      - name: Offline WAN request and private rendezvous controls
+        run: |
+          set -euo pipefail
+          python3 scripts/test_wan_ticket.py
+          python3 scripts/test_wan_artifact.py
+          python3 scripts/test_wan_candidate.py
+          python3 scripts/test_wan_report.py
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: cargo test --locked --no-default-features -- --test-threads=1
   linux-cpu:
