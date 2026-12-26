@@ -1,6 +1,11 @@
 name: CUDA compile preflight (no GPU)
 on:
   workflow_dispatch:
+    inputs:
+      recipient_certificate_b64:
+        description: Optional test recipient public X.509 certificate (base64 PEM); never a private key
+        required: false
+        type: string
   push:
     paths:
       - '.github/workflows/cuda-compile.yml'
@@ -12,6 +17,11 @@ on:
       - 'src/**'
       - 'scripts/fetch-cuda-redist.py'
       - 'scripts/cuda-compile-preflight.sh'
+      - 'ci/private-cuda-recipient.pem'
+      - 'scripts/private-cuda-test-artifact.py'
+      - 'scripts/test-private-cuda-test-artifact.py'
+      - 'scripts/verify-private-cuda-upload.py'
+      - 'scripts/verify-uploaded-candidate.py'
       - 'scripts/verify-cpu-abi.py'
       - 'scripts/package-linux.sh'
   pull_request:
@@ -25,10 +35,16 @@ on:
       - 'src/**'
       - 'scripts/fetch-cuda-redist.py'
       - 'scripts/cuda-compile-preflight.sh'
+      - 'ci/private-cuda-recipient.pem'
+      - 'scripts/private-cuda-test-artifact.py'
+      - 'scripts/test-private-cuda-test-artifact.py'
+      - 'scripts/verify-private-cuda-upload.py'
+      - 'scripts/verify-uploaded-candidate.py'
       - 'scripts/verify-cpu-abi.py'
       - 'scripts/package-linux.sh'
 permissions:
   contents: read
+  actions: read
 jobs:
   blackwell-compile-link:
     # Standard public-repository CPU runner; no paid GPU/larger runner.
@@ -41,21 +57,58 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install build-only prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential binutils cmake clang libclang-dev
+          sudo apt-get install -y --no-install-recommends build-essential binutils cmake clang libclang-dev openssl
           rustup toolchain install 1.92.0 --profile minimal
           rustup override set 1.92.0
           rustc --version
           cmake --version
           g++ --version
           df -h .
+      - name: Verify private transport tests without CUDA or credentials
+        run: python3 scripts/test-private-cuda-test-artifact.py
+      - name: Select authorized one-time main recipient before compiling
+        id: recipient
+        env:
+          RECIPIENT_CERT_B64: ${{ inputs.recipient_certificate_b64 }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 -c 'import runpy; runpy.run_path("scripts/private-cuda-test-artifact.py")["select_main_certificate"]()' --output "$GITHUB_OUTPUT"
       - name: Fetch digest-verified NVIDIA redistributable build components
         run: |
           python3 scripts/fetch-cuda-redist.py --dest "$RUNNER_TEMP/burncloud-cuda13"
       - name: Compile and link actual SM89/SM100/SM103 CUDA candidate, no execution
         run: |
+          set -euo pipefail
           BURNCLOUD_CUDA_ROOT="$RUNNER_TEMP/burncloud-cuda13" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/burncloud-cuda-target" \
-            bash scripts/cuda-compile-preflight.sh
+            bash scripts/cuda-compile-preflight.sh 2>&1 | tee "$RUNNER_TEMP/cuda-compile.log"
+      - name: Stage encrypted internal CUDA test payload (no plaintext upload)
+        if: steps.recipient.outputs.enabled == 'true'
+        env:
+          RECIPIENT_CERT_B64: ${{ steps.recipient.outputs.certificate }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 scripts/private-cuda-test-artifact.py \
+            --binary "$RUNNER_TEMP/burncloud-cuda-target/release/burncloud" \
+            --toolkit "$RUNNER_TEMP/burncloud-cuda13" --build-log "$RUNNER_TEMP/cuda-compile.log" --out "$RUNNER_TEMP/private-cuda-transport"
+      - uses: actions/upload-artifact@v4
+        if: steps.recipient.outputs.enabled == 'true'
+        id: encrypted_upload
+        with:
+          name: burncloud-node-cuda-private-test
+          path: |
+            ${{ runner.temp }}/private-cuda-transport/candidate.cms
+            ${{ runner.temp }}/private-cuda-transport/transport.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Exact-ID raw ciphertext artifact readback
+        if: steps.recipient.outputs.enabled == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.encrypted_upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.encrypted_upload.outputs.artifact-digest }}
+        run: python3 scripts/verify-private-cuda-upload.py --dist "$RUNNER_TEMP/private-cuda-transport"
