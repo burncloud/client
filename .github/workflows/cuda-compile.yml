@@ -10,6 +10,9 @@ on:
     paths:
       - '.github/workflows/cuda-compile.yml'
       - '.github/workflows/main-candidate-endurance.yml'
+      - '.github/workflows/wan-smoke.yml'
+      - 'scripts/wan_*.py'
+      - 'scripts/test_wan_*.py'
       - '.github/workflows/extended-candidate-endurance.yml'
       - 'ci/extended-endurance-request.json'
       - 'scripts/test-runtime-resilience.py'
@@ -33,6 +36,9 @@ on:
     paths:
       - '.github/workflows/cuda-compile.yml'
       - '.github/workflows/main-candidate-endurance.yml'
+      - '.github/workflows/wan-smoke.yml'
+      - 'scripts/wan_*.py'
+      - 'scripts/test_wan_*.py'
       - '.github/workflows/extended-candidate-endurance.yml'
       - 'ci/extended-endurance-request.json'
       - 'scripts/test-runtime-resilience.py'
