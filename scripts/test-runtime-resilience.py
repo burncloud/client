@@ -10,13 +10,14 @@ not a GPU, WAN, exclusive-host throughput or production SLA test.
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import signal
 import statistics
 import subprocess
 import tempfile
@@ -261,7 +262,136 @@ def quantile(values, q):
     return round(sorted(values)[max(0, math.ceil(q * len(values)) - 1)], 2)
 
 
-def soak(args):
+class ContinuityJournal:
+    """Optional Linux-only, fail-closed continuity evidence; not host attestation."""
+
+    MAX_GAP = 5.0
+    MAX_SUSPEND = 2.0
+    # The actual request timeout is 120 s. Reject a journal that records a
+    # live process while either workload silently stops making progress.
+    MAX_PROGRESS_GAP = 180.0
+
+    def __init__(self, path, record, requested_seconds):
+        self.file = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                                      os.O_NOFOLLOW, 0o600), 'w', encoding='utf-8')
+        self.record = record
+        self.requested_seconds = requested_seconds
+        self.nonce = os.urandom(16).hex()
+        self.previous = '0' * 64
+        self.count = 0
+        self.last = None
+        self.identity = None
+        self.start_monotonic = None
+        self.last_sync = 0.0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.file.close()
+
+    @staticmethod
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+    def append(self, kind, payload, sync=False):
+        entry = {'sequence': self.count, 'kind': kind, 'previous_sha256': self.previous,
+                 'payload': payload}
+        digest = hashlib.sha256(self.canonical(entry)).hexdigest()
+        self.file.write(self.canonical({**entry, 'sha256': digest}).decode() + '\n')
+        self.file.flush()
+        if sync:
+            os.fsync(self.file.fileno())
+        self.previous = digest
+        self.count += 1
+
+    def observe(self, server):
+        require(server.proc.poll() is None, 'continuity: inference process exited')
+        pid = server.proc.pid
+        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[-1].split()
+        require(len(fields) > 19 and fields[19].isdigit(), 'continuity: invalid process start')
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        require(re.fullmatch(r'[0-9a-f-]{36}', boot), 'continuity: invalid boot identity')
+        identity = hashlib.sha256(self.canonical(
+            {'nonce': self.nonce, 'boot': boot, 'pid': pid, 'start_ticks': fields[19]}
+        )).hexdigest()
+        return identity, time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def sample_observation(self, identity, mono, boot, rss, counts, first=False):
+        require(math.isfinite(mono) and math.isfinite(boot) and type(rss) is int and rss > 0,
+                'continuity: invalid clock or RSS observation')
+        require(set(counts) == {'text', 'embedding'} and all(
+            type(x) is int and x >= 0 for x in counts.values()), 'continuity: invalid counters')
+        if first:
+            require(self.last is None, 'continuity: duplicate start')
+            self.start_monotonic = mono
+            self.identity = identity
+            self.last = (mono, boot, counts.copy())
+            self.last_progress = {kind: mono for kind in counts}
+            self.append('start', {'candidate': self.record, 'requested_seconds': self.requested_seconds,
+                                  'identity_sha256': identity, 'nonce': self.nonce,
+                                  'elapsed_seconds': 0.0, 'boot_elapsed_seconds': 0.0,
+                                  'rss_kib': rss, 'counts': counts}, sync=True)
+            self.start_boot = boot
+            self.last_sync = mono
+            return
+        require(self.last is not None and identity == self.identity, 'continuity: process or boot changed')
+        old_mono, old_boot, old_counts = self.last
+        dm, db = mono - old_mono, boot - old_boot
+        require(0 <= dm <= self.MAX_GAP and 0 <= db <= self.MAX_GAP,
+                'continuity: sampling gap or clock regression')
+        require(abs(db - dm) <= self.MAX_SUSPEND and
+                abs((boot - self.start_boot) - (mono - self.start_monotonic)) <= self.MAX_SUSPEND,
+                'continuity: suspended host or clock discrepancy')
+        require(all(counts[k] >= old_counts[k] for k in counts), 'continuity: counters regressed')
+        for kind, count in counts.items():
+            require(mono - self.last_progress[kind] <= self.MAX_PROGRESS_GAP,
+                    'continuity: no recent successful ' + kind + ' inference')
+            if count > old_counts[kind]:
+                self.last_progress[kind] = mono
+        self.last = (mono, boot, counts.copy())
+        sync = mono - self.last_sync >= 60
+        self.append('sample', {'identity_sha256': identity,
+                               'elapsed_seconds': mono - self.start_monotonic,
+                               'boot_elapsed_seconds': boot - self.start_boot,
+                               'rss_kib': rss, 'counts': counts}, sync=sync)
+        if sync:
+            self.last_sync = mono
+
+    def sample(self, server, rss, counts, first=False):
+        self.sample_observation(*self.observe(server), rss, counts, first=first)
+
+    def seal_soak(self):
+        require(self.last is not None, 'continuity: no samples')
+        require(self.last[0] - self.start_monotonic >= self.requested_seconds,
+                'continuity: duration incomplete')
+        self.file.flush()
+        os.fsync(self.file.fileno())
+        return {'identity_sha256': self.identity, 'samples_including_start': self.count,
+                'sample_tip_sha256': self.previous, 'max_sample_gap_seconds': self.MAX_GAP,
+                'max_clock_divergence_seconds': self.MAX_SUSPEND,
+                'max_progress_gap_seconds': self.MAX_PROGRESS_GAP}
+
+    def finish(self, encoded_report):
+        self.append('complete', {'report_sha256': hashlib.sha256(encoded_report.encode()).hexdigest()},
+                    sync=True)
+
+
+def validate_duration(args):
+    require(1 <= args.seconds <= 86400, 'seconds must be from 1 to 86400')
+    require(2 <= args.concurrency <= 8, 'concurrency must be from 2 to 8')
+    if args.seconds > 14400:
+        require(args.authorized_long_run_host and args.continuity_journal is not None and
+                args.report is not None,
+                'over four hours requires an authorized dedicated host, journal and report')
+        require(not os.environ.get('GITHUB_ACTIONS') or os.environ.get('RUNNER_ENVIRONMENT') == 'self-hosted',
+                'GitHub-hosted job cannot certify a continuous run over four hours')
+    if args.continuity_journal is not None:
+        require(args.report is not None and args.continuity_journal.resolve() != args.report.resolve(),
+                'journal requires a distinct new report path')
+
+
+def soak(args, journal=None):
     with isolated(args.binary, 8) as (server, _):
         server.install('resilience-chat', args.chat, CHAT_SHA)
         server.install('resilience-embed', args.embed, EMBED_SHA)
@@ -289,6 +419,10 @@ def soak(args):
         stop = threading.Event()
         results = {'text': [], 'embedding': []}
         lock = threading.Lock()
+        if journal is not None:
+            journal.sample(server, samples[0], {'text': 0, 'embedding': 0}, first=True)
+            start = journal.start_monotonic
+            deadline = start + args.seconds
 
         def worker(index):
             kind = 'text' if index % 2 == 0 else 'embedding'
@@ -305,21 +439,38 @@ def soak(args):
         next_progress = start + 60
         with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
             jobs = [pool.submit(worker, index) for index in range(args.concurrency)]
-            while time.monotonic() < deadline and not stop.is_set():
-                samples.append(server.rss_kib())
-                now = time.monotonic()
-                if now >= next_progress:
-                    with lock:
-                        completed = sum(map(len, results.values()))
-                    print(f'soak {now - start:.0f}s: {completed} successful requests; RSS {samples[-1]} KiB',
-                          flush=True)
-                    next_progress = now + 60
-                stop.wait(min(1, max(0, deadline - time.monotonic())))
-            for job in jobs:
-                job.result(timeout=125)
+            try:
+                # Keep observing the same live process as the last in-flight
+                # requests drain; no new work is dispatched after deadline.
+                # Otherwise a lawful slow final response creates a blind gap.
+                while (time.monotonic() < deadline or any(not job.done() for job in jobs)) and not stop.is_set():
+                    samples.append(server.rss_kib())
+                    if journal is not None:
+                        with lock:
+                            counts = {kind: len(values) for kind, values in results.items()}
+                        journal.sample(server, samples[-1], counts)
+                    now = time.monotonic()
+                    if now >= next_progress:
+                        with lock:
+                            completed = sum(map(len, results.values()))
+                        print(f'soak {now - start:.0f}s: {completed} successful requests; RSS {samples[-1]} KiB',
+                              flush=True)
+                        next_progress = now + 60
+                    remaining = deadline - time.monotonic()
+                    stop.wait(min(1, remaining) if remaining > 0 else 1)
+                for job in jobs:
+                    job.result(timeout=125)
+            finally:
+                # A journal rejection or owner interruption must stop dispatch
+                # before ThreadPoolExecutor waits, even during a 24-hour run.
+                stop.set()
         elapsed = time.monotonic() - start
         require(elapsed >= args.seconds and all(results.values()), 'incomplete sustained test')
         end_rss = server.rss_kib()
+        continuity = None
+        if journal is not None:
+            journal.sample(server, end_rss, {kind: len(values) for kind, values in results.items()})
+            continuity = journal.seal_soak()
         server.verify('resilience-chat', CHAT_SHA)
         server.verify('resilience-embed', EMBED_SHA)
         server.stop()
@@ -327,13 +478,16 @@ def soak(args):
         require(server.checked('/api/tags') == before, 'stored models changed across restart')
         infer('text')
         infer('embedding')
-        return {'duration_s': round(elapsed, 3), 'requested_seconds': args.seconds,
+        result = {'duration_s': round(elapsed, 3), 'requested_seconds': args.seconds,
                 'concurrency': args.concurrency, 'errors': 0,
                 'rss_kib': {'start': samples[0], 'sampled_peak': max(samples + [end_rss]),
                             'end': end_rss, 'poll_interval_s': 1},
                 'requests': {kind: {'success': len(values), 'p50_ms': round(statistics.median(values), 2),
                                     'p95_ms': quantile(values, .95)} for kind, values in results.items()},
                 'post_soak_weight_verification': True, 'post_restart_real_inference': True}
+        if continuity is not None:
+            result['continuity'] = continuity
+        return result
 
 
 def main():
@@ -343,30 +497,42 @@ def main():
     parser.add_argument('--seconds', type=int, default=30)
     parser.add_argument('--concurrency', type=int, default=4)
     parser.add_argument('--report', type=Path, help='new JSON file; never overwrite an existing report')
+    parser.add_argument('--continuity-journal', type=Path, help='new owner-only per-second continuity journal')
+    parser.add_argument('--authorized-long-run-host', action='store_true',
+                        help='explicitly attest an isolated authorized host for more than four hours')
     args = parser.parse_args()
     for name in ('binary', 'manifest', 'chat', 'embed'):
         setattr(args, name, getattr(args, name).resolve(strict=True))
-    require(1 <= args.seconds <= 14400, 'seconds must be from 1 to 14400')
-    require(2 <= args.concurrency <= 8, 'concurrency must be from 2 to 8')
+    validate_duration(args)
     if args.report is not None:
         require(not args.report.exists(), 'report already exists')
     record = candidate(args)
-    queue_test = overload(args)
-    require(queue_test['runtime_version'] == record['version'], 'runtime version differs from manifest')
-    print('real overload and disconnect recovery: PASS', flush=True)
-    sustained = soak(args)
-    result = {'result': 'pass', 'candidate': record,
-              'fixtures': {'chat_sha256': CHAT_SHA, 'embed_sha256': EMBED_SHA},
-              'host': {'system': os.uname().sysname, 'release': os.uname().release,
-                       'machine': os.uname().machine, 'logical_cpus': os.cpu_count()},
-              'overload': queue_test, 'soak': sustained,
-              'scope': 'isolated offline Linux CPU; not GPU, WAN, exclusive performance or production SLA'}
-    encoded = json.dumps(result, indent=2)
-    if args.report is not None:
-        with args.report.open('x', encoding='utf-8') as output:
-            output.write(encoded + '\n')
-    print(encoded, flush=True)
+    with (ContinuityJournal(args.continuity_journal, record, args.seconds)
+          if args.continuity_journal is not None else nullcontext()) as journal:
+        queue_test = overload(args)
+        require(queue_test['runtime_version'] == record['version'], 'runtime version differs from manifest')
+        print('real overload and disconnect recovery: PASS', flush=True)
+        sustained = soak(args, journal)
+        result = {'result': 'pass', 'candidate': record,
+                  'fixtures': {'chat_sha256': CHAT_SHA, 'embed_sha256': EMBED_SHA},
+                  'host': {'system': os.uname().sysname, 'release': os.uname().release,
+                           'machine': os.uname().machine, 'logical_cpus': os.cpu_count()},
+                  'overload': queue_test, 'soak': sustained,
+                  'scope': 'isolated offline Linux CPU; not GPU, WAN, exclusive performance or production SLA'}
+        encoded = json.dumps(result, indent=2)
+        if args.report is not None:
+            with args.report.open('x', encoding='utf-8') as output:
+                output.write(encoded + '\n')
+                output.flush()
+                os.fsync(output.fileno())
+        if journal is not None:
+            journal.finish(encoded + '\n')
+        print(encoded, flush=True)
 
 
 if __name__ == '__main__':
+    def terminate(_signum, _frame):
+        raise KeyboardInterrupt('endurance interrupted')
+
+    signal.signal(signal.SIGTERM, terminate)
     main()

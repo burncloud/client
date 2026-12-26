@@ -52,12 +52,14 @@ def main():
             assert len(vector) == 384 and all(math.isfinite(value) for value in vector)
             status, error = server.request('/api/embed', {'model': 'resilience-embed', 'input': 'hello', 'options': {'num_gpu': 1}})
             assert status == 400 and 'GPU offload is unavailable' in error.get('error', '')
-            server.verify('resilience-chat', base['CHAT_SHA'])
-            server.verify('resilience-embed', base['EMBED_SHA'])
+            for model, pin in (('resilience-chat', base['CHAT_SHA']), ('resilience-embed', base['EMBED_SHA'])):
+                status, response = server.request('/api/p2p/share', {'model': model})
+                assert status == 400 and response.get('error') == 'P2P is disabled by BURNCLOUD_P2P'
+                server.verify(model, pin)
         finally:
             server.stop()
         if actual_os == 'windows':
-            for changes in ({'BURNCLOUD_P2P':'direct'}, {'BURNCLOUD_WORKER_PORT':'0'}):
+            for changes in ({'BURNCLOUD_P2P':'direct'}, {'BURNCLOUD_P2P':'relay'}, {'BURNCLOUD_WORKER_PORT':'0'}):
                 result = subprocess.run([str(args.binary), 'serve'], env={**server.env, **changes},
                                         cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
                                         text=True, timeout=20)
@@ -67,7 +69,7 @@ def main():
               'version':runtime['version'], 'os':actual_os, 'hardware':h,
               'chat_tokens':text['eval_count'], 'embedding_dimensions':len(vector),
               'weights_verified':True, 'cpu_placement':True, 'explicit_gpu_rejected':True,
-              'ui_http':True, 'windows_sharing_refused':actual_os=='windows',
+              'ui_http':True, 'disabled_share_refused':True, 'windows_sharing_refused':actual_os=='windows',
               'scope':'native isolated CPU pilot; no GPU inference, installer, WAN, 24-hour or production claim'}
     with args.report.open('x', encoding='utf-8') as f:
         json.dump(result, f, indent=2)

@@ -38,3 +38,23 @@ Linux 安装检查使用真实可执行文件、临时主目录和模拟的 syst
 ## 发布包证据
 
 `docs/measurements-0.2.0.json` 只对应 0.2.0 的历史程序及摘要，不是新版本测量结果。`BUILD-INFO` 记录打包时的源码检出版本、工作区状态、程序版本及包内程序 SHA-256；它不单独证明程序由该源码编译，也不证明测试通过。正式候选包还需要核对对应构建任务、压缩包摘要和包内 `SHA256SUMS`，并使用同一份解压程序记录真实权重、主机、测试结果及摘要。
+
+
+## 长时间连续验收（仅独立测试主机）
+
+标准 GitHub-hosted 单任务最长 6 小时；不能拼接多轮短测宣称 24 小时连续运行。待有明确授权的隔离 Linux CPU 主机时，先独立校验原候选 ZIP、内包、ELF 及固定 GGUF 权重摘要，再使用同一解压二进制和原始 manifest。以下仅为验收方法，不代表已经完成 24 小时实测。
+
+```sh
+python3 scripts/test-runtime-resilience.py --binary ./burncloud \
+  --manifest /path/to/verified-release-candidate.json \
+  --chat /path/to/chat.gguf --embed /path/to/embed.gguf \
+  --seconds 86400 --concurrency 4 --authorized-long-run-host \
+  --report ./new-report.json --continuity-journal ./new-journal.ndjson
+python3 scripts/verify-continuity-journal.py --seconds 86400 \
+  --journal ./new-journal.ndjson --report ./new-report.json \
+  --trusted-manifest /path/to/verified-release-candidate.json
+```
+
+超过四小时必须显式确认独立授权主机，并使用两个不同、尚不存在的输出文件。每秒记录一次进程/内核绑定摘要、单调及启动时钟、内存和请求计数，采样间隔超过 5 秒、休眠时钟差超过 2 秒、任一推理类型超过 180 秒没有新的成功请求、计数回退、进程退出或变更、日志缺终结记录均拒绝连续验收。每分钟持久化日志；故障后必须重新开始，不得续接或拼接。终结记录绑定完成报告，报告与日志都必须通过校验。哈希链不是远程主机或硬件认证。该测试只证明隔离 Linux CPU 负载的持续性，不证明 GPU、WAN、其他操作系统或生产 SLA。
+
+到达目标时间后停止新请求，并继续采样直到既有请求结束；Ctrl-C 或 SIGTERM 停止分发并清理独立测试服务，不能生成通过的终结记录。进程被强制杀死后的残缺日志也不能验收。
