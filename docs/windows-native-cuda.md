@@ -7,8 +7,11 @@ it is not part of the GGUF inference path.
 
 ## What this compile-only preflight verifies
 
-* Windows GitHub-hosted CPU runner, pinned Rust 1.92.0, native VS 2022 x64
-  compiler tools and Ninja; no NVIDIA driver installation.
+* Explicit Windows Server 2022 GitHub-hosted CPU runner, pinned Rust 1.92.0,
+  native VS 2022 x64 v143 compiler tools and Ninja; no NVIDIA driver installation.
+  Windows Server 2025's floating label has moved to VS 2026; CUDA 13.0.2's
+  verified host header rejects MSVC 19.50 or newer. Check the compatible
+  installed VS version before downloading the SDK; never bypass the check.
 * Pinned NVIDIA 13.0.2 official Windows SDK ZIP manifest, exact digest and size,
   safe case-insensitive ZIP extraction, isolated build-only toolkit, licenses
   kept locally. No executable or NVIDIA DLL distribution.
@@ -38,6 +41,7 @@ Adapter identity, actual workload samples and exact candidate acceptance remain
 separate. No claim of physical GPU acceptance should be made without those
 actual results.
 
-References: [NVIDIA CUDA Windows installation](https://docs.nvidia.com/cuda/cuda-installation-guide-microsoft-windows/index.html),
+References: [NVIDIA CUDA 13.0.2 Windows installation](https://docs.nvidia.com/cuda/archive/13.0.2/cuda-installation-guide-microsoft-windows/index.html),
+[GitHub Windows Server 2022 runner inventory](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md),
 [NVIDIA nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/index.html),
 [Microsoft developer PowerShell](https://learn.microsoft.com/en-us/visualstudio/ide/reference/command-prompt-powershell).

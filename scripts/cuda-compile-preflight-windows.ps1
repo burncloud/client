@@ -23,6 +23,12 @@ $ninja = (Get-Command ninja.exe -CommandType Application -ErrorAction Stop).Sour
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -and $env:VSCMD_ARG_TGT_ARCH -ne 'amd64') {
     throw 'Expected x64 Visual Studio developer environment'
 }
+# CUDA 13.0.2's actual host_config.h rejects _MSC_VER >= 1950.
+# Require VS2022 v143 (14.3x/14.4x => MSVC 19.3x/19.4x); never bypass nvcc.
+if ($env:VCToolsVersion -notmatch '^14\.[34][0-9]\.') {
+    throw 'Expected CUDA 13.0.2 compatible VS2022 v143 toolset'
+}
+Write-Output "MSVC tools version: $env:VCToolsVersion"
 $nvcc = Join-Path $Toolkit 'bin/nvcc.exe'
 $cuobjdump = Join-Path $Toolkit 'bin/cuobjdump.exe'
 foreach ($relative in @('bin/nvcc.exe','bin/cuobjdump.exe','include/cuda.h',
