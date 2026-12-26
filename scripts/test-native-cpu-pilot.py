@@ -13,6 +13,33 @@ import tempfile
 base = runpy.run_path(str(Path(__file__).with_name('test-runtime-resilience.py')))
 
 
+def windows_ram_reference():
+    # Independent standard-library binding for the read-only host RAM API.
+    # https://learn.microsoft.com/windows/win32/api/sysinfoapi/ns-sysinfoapi-memorystatusex
+    import ctypes
+    from ctypes import wintypes
+
+    class MemoryStatusEx(ctypes.Structure):
+        _fields_ = [
+            ('length', wintypes.DWORD), ('load', wintypes.DWORD),
+            ('total_phys', ctypes.c_uint64), ('avail_phys', ctypes.c_uint64),
+            ('total_pagefile', ctypes.c_uint64), ('avail_pagefile', ctypes.c_uint64),
+            ('total_virtual', ctypes.c_uint64), ('avail_virtual', ctypes.c_uint64),
+            ('avail_extended_virtual', ctypes.c_uint64),
+        ]
+
+    status = MemoryStatusEx()
+    status.length = ctypes.sizeof(status)
+    kernel = ctypes.WinDLL('kernel32.dll', use_last_error=True, winmode=0x800)
+    probe = kernel.GlobalMemoryStatusEx
+    probe.argtypes = [ctypes.POINTER(MemoryStatusEx)]
+    probe.restype = wintypes.BOOL
+    if not probe(ctypes.byref(status)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    assert 0 <= status.avail_phys <= status.total_phys and status.total_phys > 0
+    return {'total_bytes': status.total_phys, 'available_bytes': status.avail_phys}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('binary', 'chat', 'embed', 'report'):
@@ -30,6 +57,7 @@ def main():
     assert base['file_sha'](args.binary) == args.sha256
     assert base['file_sha'](args.chat) == base['CHAT_SHA']
     assert base['file_sha'](args.embed) == base['EMBED_SHA']
+    memory_reference = None
     with tempfile.TemporaryDirectory(prefix='burncloud-native-cpu-') as root:
         server = base['Server'](args.binary, Path(root), 8)
         try:
@@ -38,8 +66,14 @@ def main():
             observed = server.checked('/api/recommendations')
             h = observed['hardware']
             assert h['os'] == actual_os and h['architecture'] == 'x86_64'
-            assert h['cpu_preflight'] is True and h['memory_total_bytes'] > 0
-            assert 0 <= h['memory_available_bytes'] <= h['memory_total_bytes']
+            assert h['cpu_preflight'] is True, 'native CPU preflight failed'
+            total, available = h['memory_total_bytes'], h['memory_available_bytes']
+            assert type(total) is int and total > 0, 'native RAM total unavailable'
+            assert type(available) is int and 0 <= available <= total, 'native RAM availability invalid'
+            if actual_os == 'windows':
+                memory_reference = windows_ram_reference()
+                # Available memory changes between calls; total on this fixed VM must agree.
+                assert total == memory_reference['total_bytes'], 'native RAM total differs from reference'
             assert all(not profile['gpu_eligible'] for profile in observed['profiles'])
             with server.open('/ui') as page:
                 assert page.status == 200 and b'<title>BurnCloud Node</title>' in page.read(2_000_000)
@@ -71,6 +105,8 @@ def main():
               'weights_verified':True, 'cpu_placement':True, 'explicit_gpu_rejected':True,
               'ui_http':True, 'disabled_share_refused':True, 'windows_sharing_refused':actual_os=='windows',
               'scope':'native isolated CPU pilot; no GPU inference, installer, WAN, 24-hour or production claim'}
+    if memory_reference is not None:
+        result['windows_memory_reference'] = memory_reference
     with args.report.open('x', encoding='utf-8') as f:
         json.dump(result, f, indent=2)
         f.write('\n')

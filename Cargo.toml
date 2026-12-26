@@ -41,6 +41,9 @@ time = { version = "=0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
+
 [profile.release]
 strip = "debuginfo"
 

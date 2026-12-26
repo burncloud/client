@@ -240,7 +240,7 @@ const NVIDIA_TOOLS: &[&str] = &[
     "/usr/local/nvidia/bin/nvidia-smi",
 ];
 
-// Both commands have fixed executable paths, fixed arguments, no stdin and a
+// The NVIDIA command has fixed executable paths, fixed arguments, no stdin and a
 // scrubbed process environment. Never invoke a user-supplied PATH or shell.
 async fn bounded_probe(tool: &str, args: &[&str], limit: u64, seconds: u64) -> Option<String> {
     tokio::time::timeout(Duration::from_secs(seconds), async {
@@ -250,11 +250,7 @@ async fn bounded_probe(tool: &str, args: &[&str], limit: u64, seconds: u64) -> O
         command
             .env("SystemRoot", r"C:\Windows")
             .env("WINDIR", r"C:\Windows")
-            .env("PATH", r"C:\Windows\System32")
-            .env(
-                "PSModulePath",
-                r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules",
-            );
+            .env("PATH", r"C:\Windows\System32");
         #[cfg(not(windows))]
         command.env("PATH", "/usr/bin:/bin").env("LC_ALL", "C");
         let mut child = command
@@ -283,50 +279,20 @@ async fn bounded_probe(tool: &str, args: &[&str], limit: u64, seconds: u64) -> O
 }
 
 #[cfg(any(windows, test))]
-fn windows_memory_info(text: &str) -> Option<(u64, u64)> {
-    // Win32_OperatingSystem returns the two quantities in KiB. Reject
-    // localized, partial, repeated, non-numeric and overflowing observations.
-    let text = text.trim_end_matches(['\r', '\n']);
-    if text.contains(['\r', '\n']) {
-        return None;
-    }
-    let (total, available) = text.split_once(',')?;
-    let kib = |value: &str| {
-        let value = value.trim();
-        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        value.parse::<u64>().ok()?.checked_mul(1024)
-    };
-    let (total, available) = (kib(total)?, kib(available)?);
+fn validated_windows_memory(total: u64, available: u64) -> Option<(u64, u64)> {
+    // A failed native observation starts from zero; never invent capacity.
+    // Zero available memory is legitimate, unlike zero total memory.
     (total > 0 && available <= total).then_some((total, available))
 }
 
 #[cfg(windows)]
-async fn windows_memory() -> Option<(u64, u64)> {
-    static PROBE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = PROBE_GATE.try_acquire().ok()?;
-    let tool = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
-    if !Path::new(tool).is_file() {
-        return None;
-    }
-    // The only PowerShell program is this literal, local, read-only CIM query.
-    // No profiles, user module path, interpolated command or remote target.
-    let script = r"$ErrorActionPreference='Stop'; $m=CimCmdlets\Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory; if (@($m).Count -ne 1 -or $null -eq $m.TotalVisibleMemorySize -or $null -eq $m.FreePhysicalMemory) { exit 1 }; [Console]::WriteLine(([string]$m.TotalVisibleMemorySize)+','+([string]$m.FreePhysicalMemory))";
-    let text = bounded_probe(
-        tool,
-        &[
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            script,
-        ],
-        256,
-        5,
-    )
-    .await?;
-    windows_memory_info(&text)
+fn windows_memory() -> Option<(u64, u64)> {
+    // The pinned sysinfo implementation calls GlobalMemoryStatusEx directly.
+    // Only refresh physical RAM; no subprocess, CIM/WMI, swap, process list,
+    // registry, networking, or other hardware survey. Values are bytes.
+    let mut system = sysinfo::System::new();
+    system.refresh_memory_specifics(sysinfo::MemoryRefreshKind::nothing().with_ram());
+    validated_windows_memory(system.total_memory(), system.available_memory())
 }
 
 async fn nvidia_gpus() -> (&'static str, Vec<Gpu>) {
@@ -418,7 +384,6 @@ pub async fn snapshot(gpu_offload_supported: Option<bool>) -> Report {
         .and_then(|relative| cgroup_headroom(Path::new("/sys/fs/cgroup"), &relative));
     #[cfg(windows)]
     let (memory_total_bytes, physical_available) = windows_memory()
-        .await
         .map_or((None, None), |(total, available)| {
             (Some(total), Some(available))
         });
@@ -446,7 +411,7 @@ pub async fn snapshot(gpu_offload_supported: Option<bool>) -> Report {
         memory_available_bytes,
         cgroup_headroom_bytes,
         cgroup_memory_observation: if cfg!(windows) {
-            "Windows free physical memory observation; job limits are not measured"
+            "Windows available physical memory observation; job limits are not measured"
         } else if cgroup_headroom_bytes.is_some() {
             "visible finite cgroup headroom applied"
         } else {
@@ -505,27 +470,24 @@ mod tests {
     }
 
     #[test]
-    fn windows_memory_observation_requires_two_valid_kib_values() {
+    fn windows_memory_observation_requires_valid_native_byte_counts() {
         assert_eq!(
-            windows_memory_info("16777216,9437184\r\n"),
+            validated_windows_memory(16 * GIB, 9 * GIB),
             Some((16 * GIB, 9 * GIB))
         );
-        assert_eq!(windows_memory_info("123,0"), Some((123 * 1024, 0)));
-        for invalid in [
-            "",
-            "0,0",
-            "0,1",
-            "42,43",
-            "1,2,3",
-            "10,2\n10,2",
-            "10,\n2",
-            "-1,0",
-            "+1,1",
-            "100,N/A",
-            "18446744073709551615,1",
-        ] {
-            assert_eq!(windows_memory_info(invalid), None, "{invalid}");
+        assert_eq!(validated_windows_memory(123, 0), Some((123, 0)));
+        for (total, available) in [(0, 0), (0, 1), (42, 43), (1, u64::MAX)] {
+            assert_eq!(validated_windows_memory(total, available), None);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_memory_is_observed_via_native_ram_api() {
+        // Native CI must observe real RAM even with features disabled.
+        // No synthetic fallback or assumption about an exact runner size.
+        let (total, available) = windows_memory().expect("native RAM observation failed");
+        assert!(total > 0 && available <= total);
     }
 
     #[test]

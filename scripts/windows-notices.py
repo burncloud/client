@@ -66,6 +66,13 @@ def locked_notice_files(package, lock):
     return sorted(notices.items(), key=lambda entry: entry[0].as_posix())
 
 
+def notice_text(raw):
+    # SHA-256 always binds the original publisher bytes. Normalize only
+    # display line endings and trailing ASCII space/tab, preserving words.
+    text = raw.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    return '\n'.join(line.rstrip(' \t') for line in text.split('\n'))
+
+
 def native_graph(target, native_windows):
     if native_windows and not WINDOWS_HOST_ONLY <= target:
         raise ValueError('native Windows host dependency graph changed; review locked notices')
@@ -91,6 +98,7 @@ def render():
     lines = ['BurnCloud Node | Windows x64 CPU pilot supplementary third-party notices', '',
              'Read alongside THIRD-PARTY-NOTICES.txt (includes Rust 1.92 standard library and llama.cpp).',
              'Generated from exact locked Windows-normal/build Cargo graph and package-supplied license files.',
+             'Notice display normalizes line endings and trailing spaces; SHA-256 identifies original bytes.',
              'This supplemental list does not cover Windows system libraries or CUDA GPU redistribution.',
              f'Windows graph: {len(target)} packages; {len(missing)} additional versions.', '',
              'Package | Declared license | Exact package notice file(s)', '']
@@ -99,7 +107,7 @@ def render():
         references = []
         for relative, raw in locked_notice_files(p, lock):
             sha = hashlib.sha256(raw).hexdigest()
-            text = raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')
+            text = notice_text(raw)
             if sha not in sections:
                 sections[sha] = (f'W{len(sections)+1:03d}', text)
             references.append(f"{sections[sha][0]} ({relative.as_posix()})")

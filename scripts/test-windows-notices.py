@@ -83,6 +83,12 @@ class LockedNoticeTests(unittest.TestCase):
             self.read()
 
 
+class NoticeTextTests(unittest.TestCase):
+    def test_display_normalization_preserves_text_and_internal_space(self):
+        original = b'  Rights  reserved \r\n\tLicense\t\r\n'
+        self.assertEqual(NOTICES.notice_text(original), '  Rights  reserved\n\tLicense\n')
+
+
 class NativeGraphTests(unittest.TestCase):
     def test_host_specific_build_dependency_is_added_on_cross_check(self):
         base = {('walkdir', '2.5.1'), ('same-file', '1.0.6')}
