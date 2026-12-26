@@ -27,6 +27,7 @@ jobs:
           python3 scripts/test_wan_artifact.py
           python3 scripts/test_wan_candidate.py
           python3 scripts/test_wan_report.py
+          python3 scripts/test-continuity-journal.py
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - run: cargo test --locked --no-default-features -- --test-threads=1
   linux-cpu:
@@ -186,7 +187,8 @@ jobs:
             --sender "$temporary/$(basename "$1" .tar.gz)/scripts/benchmark-peer-sender.py" \
             --receiver "$temporary/$(basename "$1" .tar.gz)/scripts/benchmark-peer-receiver.py" \
             --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-ui-peer-evidence"
-          python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
+          python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json" --continuity-journal "$temporary/resilience.ndjson"
+          python3 "$temporary/$(basename "$1" .tar.gz)/scripts/verify-continuity-journal.py" --seconds 30 --journal "$temporary/resilience.ndjson" --report "$temporary/resilience.json" --trusted-manifest dist/release-candidate.json
           python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-owner-admission.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-router-worker.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --report "$RUNNER_TEMP/burncloud-node-worker-contract.json"

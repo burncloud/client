@@ -75,6 +75,7 @@ def main():
         assert (root / "scripts/verify-release-candidate.py").read_bytes() == Path("scripts/verify-release-candidate.py").read_bytes()
         assert (root / "scripts/verify-cpu-abi.py").read_bytes() == Path("scripts/verify-cpu-abi.py").read_bytes()
         assert (root / "scripts/test-runtime-resilience.py").read_bytes() == Path("scripts/test-runtime-resilience.py").read_bytes()
+        assert (root / "scripts/verify-continuity-journal.py").read_bytes() == Path("scripts/verify-continuity-journal.py").read_bytes()
         assert (root / "scripts/test-cpu-isa.py").read_bytes() == Path("scripts/test-cpu-isa.py").read_bytes()
         assert (root / "scripts/check_sdks.py").read_bytes() == Path("scripts/check_sdks.py").read_bytes()
         assert (root / "scripts/test-sdk-acceptance.py").read_bytes() == Path("scripts/test-sdk-acceptance.py").read_bytes()
