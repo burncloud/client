@@ -23,9 +23,15 @@ pub struct App {
     pub store: Store,
     #[cfg(feature = "inference")]
     pub engine: Engine,
+    #[cfg(feature = "inference")]
+    pub worker: Option<crate::worker::Worker>,
 }
 
-pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Router {
+pub fn router(
+    store: Store,
+    #[cfg(feature = "inference")] engine: Engine,
+    #[cfg(feature = "inference")] worker: Option<crate::worker::Worker>,
+) -> Router {
     #[cfg(feature = "inference")]
     let gpu_offload_supported = engine.supports_gpu_offload();
     #[cfg(not(feature = "inference"))]
@@ -87,6 +93,9 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
     #[cfg(feature = "inference")]
     {
         app = app.route("/api/admission", get(admission_status).post(admission_set));
+        if worker.is_some() {
+            app = app.route("/api/worker/consent", get(worker_status).post(worker_set));
+        }
     }
     app.fallback(|| async {
         (
@@ -100,6 +109,8 @@ pub fn router(store: Store, #[cfg(feature = "inference")] engine: Engine) -> Rou
         store,
         #[cfg(feature = "inference")]
         engine,
+        #[cfg(feature = "inference")]
+        worker,
     })
 }
 
@@ -183,9 +194,25 @@ async fn admission_set(State(app): State<App>, Json(body): Json<AdmissionRequest
     ))
 }
 
-fn failure(path: &str, e: anyhow::Error) -> Response {
+#[cfg(feature = "inference")]
+async fn worker_status(State(app): State<App>) -> Response {
+    match app.worker {
+        Some(w) => json(w.owner_status().await),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+#[cfg(feature = "inference")]
+async fn worker_set(State(app): State<App>, Json(body): Json<crate::worker::Consent>) -> Response {
+    match app.worker {
+        Some(w) => w.owner_set(body.accepting_shared_work).await,
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub(crate) fn failure(path: &str, e: anyhow::Error) -> Response {
     #[cfg(feature = "inference")]
-    let draining = e.downcast_ref::<crate::admission::Draining>().is_some();
+    let draining = e.downcast_ref::<crate::admission::Draining>().is_some()
+        || e.downcast_ref::<crate::admission::SharedClosed>().is_some();
     #[cfg(not(feature = "inference"))]
     let draining = false;
     let status = if e

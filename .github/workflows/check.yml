@@ -182,6 +182,7 @@ jobs:
           python3 "$temporary/$(basename "$1" .tar.gz)/scripts/test-runtime-resilience.py" --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --seconds 30 --concurrency 4 --report "$temporary/resilience.json"
           python3 scripts/test-smart-deploy.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
           python3 scripts/test-owner-admission.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf"
+          python3 scripts/test-router-worker.py --binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --report "$RUNNER_TEMP/burncloud-node-worker-contract.json"
           python3 scripts/test-rust-pilot.py --binary "$candidate" --pilot-binary "$candidate" --manifest dist/release-candidate.json --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --authorized-nonproduction --require-same-binary --evidence-dir "$RUNNER_TEMP/burncloud-rust-pilot-evidence"
           "$temporary/venv/bin/python" scripts/test-smart-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-smart-ui-evidence"
           "$temporary/venv/bin/python" scripts/test-owner-ui.py --binary "$candidate" --browser "$browser" --chat "$temporary/chat.gguf" --embed "$temporary/embed.gguf" --manifest dist/release-candidate.json --evidence-dir "$RUNNER_TEMP/burncloud-node-owner-ui-evidence"
@@ -234,6 +235,12 @@ jobs:
           path: |
             ${{ runner.temp }}/burncloud-node-owner-ui-evidence/owner-control.png
             ${{ runner.temp }}/burncloud-node-owner-ui-evidence/owner-ui-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burncloud-node-worker-contract-evidence
+          path: ${{ runner.temp }}/burncloud-node-worker-contract.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
