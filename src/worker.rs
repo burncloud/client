@@ -94,6 +94,10 @@ impl Config {
         if port.is_none() && model.is_none() && digest.is_none() && key.is_none() && max.is_none() {
             return Ok(None);
         }
+        ensure!(
+            !cfg!(windows),
+            "Windows shared Worker requires verified owner-only ACLs; native Windows pilot is local-only"
+        );
         let port = port
             .context("Worker requires BURNCLOUD_WORKER_PORT")?
             .parse()

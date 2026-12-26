@@ -1,0 +1,118 @@
+name: Native Windows CPU pilot (no GPU)
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/native-windows-cpu.yml'
+      - 'scripts/test-native-cpu-pilot.py'
+      - 'scripts/test-runtime-resilience.py'
+      - 'scripts/windows-notices.py'
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'WINDOWS-THIRD-PARTY-NOTICES.txt'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/native-windows-cpu.yml'
+      - 'scripts/test-native-cpu-pilot.py'
+      - 'scripts/test-runtime-resilience.py'
+      - 'scripts/windows-notices.py'
+      - 'THIRD-PARTY-NOTICES.txt'
+      - 'WINDOWS-THIRD-PARTY-NOTICES.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-cpu:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      GGML_NATIVE: 'OFF'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and verify native tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.92.0 --profile minimal --component clippy,rustfmt
+          if ($LASTEXITCODE -ne 0) { throw 'rustup failed' }
+          rustup override set 1.92.0
+          if ($LASTEXITCODE -ne 0) { throw 'rustup override failed' }
+          rustc --version
+          cmake --version
+          python --version
+      - name: Windows seed/local-only checks
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'fmt failed' }
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'light clippy failed' }
+          cargo test --locked --no-default-features hardware::tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'hardware tests failed' }
+          cargo test --locked --no-default-features --test service --test standalone -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'local API/CLI seed tests failed' }
+      - name: Build actual Windows CPU executable
+        shell: pwsh
+        run: |
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { throw 'native build failed' }
+          cargo clippy --locked --release --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'full clippy failed' }
+          cargo test --locked --release --test service --test standalone -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'full local API/CLI tests failed' }
+          cargo doc --locked --release --no-deps
+          if ($LASTEXITCODE -ne 0) { throw 'doc failed' }
+          $cache = @(Get-ChildItem target/release/build/llama-cpp-sys-*/out/build/CMakeCache.txt)
+          if ($cache.Count -ne 1) { throw 'missing unique CMake cache' }
+          $data = Get-Content $cache[0].FullName
+          foreach ($entry in @('GGML_NATIVE:BOOL=OFF','GGML_CUDA:BOOL=OFF','GGML_AVX2:BOOL=ON','GGML_AVX512:BOOL=OFF')) {
+            if ($data -notcontains $entry) { throw "unexpected native feature: $entry" }
+            Write-Output $entry
+          }
+      - name: Verify pinned real weights and actual CPU pilot
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ev = Join-Path $env:RUNNER_TEMP 'native-windows-pilot'
+          New-Item -ItemType Directory -Path $ev | Out-Null
+          $chat = Join-Path $env:RUNNER_TEMP 'burncloud-chat.gguf'
+          $embed = Join-Path $env:RUNNER_TEMP 'burncloud-embed.gguf'
+          $chatPin = 'f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57'
+          $embedPin = '797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662'
+          curl.exe -fLsS --retry 2 --max-time 300 "https://registry.ollama.ai/v2/library/smollm2/blobs/sha256:$chatPin" -o $chat
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $chat -Algorithm SHA256).Hash.ToLowerInvariant() -ne $chatPin) { throw 'chat weight mismatch' }
+          curl.exe -fLsS --retry 2 --max-time 300 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$embedPin" -o $embed
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $embed -Algorithm SHA256).Hash.ToLowerInvariant() -ne $embedPin) { throw 'embedding weight mismatch' }
+          $env:BURNCLOUD_TEST_CHAT = $chat
+          $env:BURNCLOUD_TEST_EMBED = $embed
+          cargo test --locked --release --test service --test standalone -- --ignored --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'real pinned model tests failed' }
+          python scripts/windows-notices.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'native Windows notice coverage unverified' }
+          Copy-Item target/release/burncloud.exe (Join-Path $ev 'burncloud.exe')
+          Copy-Item README.md,THIRD-PARTY-NOTICES.txt,WINDOWS-THIRD-PARTY-NOTICES.txt -Destination $ev
+          $binary = Join-Path $ev 'burncloud.exe'
+          $sha = (Get-FileHash $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-FileHash target/release/burncloud.exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw 'copied executable mismatch' }
+          $source = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'source identity unavailable' }
+          python scripts/test-native-cpu-pilot.py --binary $binary --chat $chat --embed $embed --report (Join-Path $ev 'report.json') --source-sha $source --sha256 $sha --expected-os windows
+          if ($LASTEXITCODE -ne 0) { throw 'actual native CPU pilot failed' }
+          "$sha  burncloud.exe" | Set-Content -Encoding ascii (Join-Path $ev 'SHA256SUMS')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: burncloud-node-native-windows-cpu-pilot
+          path: ${{ runner.temp }}/native-windows-pilot/*
+          if-no-files-found: error
+          retention-days: 7

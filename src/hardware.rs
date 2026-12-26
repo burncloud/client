@@ -127,6 +127,7 @@ pub struct Report {
 
 /// Available memory is a host observation, not a reservation. A visible,
 /// finite cgroup constraint can only reduce the observed headroom.
+#[cfg(target_os = "linux")]
 fn memory_info(text: &str) -> (Option<u64>, Option<u64>) {
     let get = |key: &str| {
         let mut values = text.lines().filter_map(|line| line.strip_prefix(key));
@@ -146,6 +147,7 @@ fn memory_info(text: &str) -> (Option<u64>, Option<u64>) {
     (total, available)
 }
 
+#[cfg(target_os = "linux")]
 fn cgroup_path(text: &str) -> Option<std::path::PathBuf> {
     use std::path::Component;
     let mut lines = text.lines().filter_map(|line| line.strip_prefix("0::"));
@@ -164,6 +166,7 @@ fn cgroup_path(text: &str) -> Option<std::path::PathBuf> {
     Some(result)
 }
 
+#[cfg(target_os = "linux")]
 fn cgroup_headroom(root: &Path, relative: &Path) -> Option<u64> {
     let initial = root.join(relative);
     // No invented constraint if the visible mount does not correspond to the
@@ -225,33 +228,36 @@ fn parse_gpus(text: &str) -> Option<Vec<Gpu>> {
     Some(devices)
 }
 
-async fn nvidia_gpus() -> (&'static str, Vec<Gpu>) {
-    // Bound concurrent local hardware probes, even if multiple browser tabs
-    // refresh simultaneously. A busy probe is unknown, not GPU capacity zero.
-    static PROBE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let Ok(_permit) = PROBE_GATE.try_acquire() else {
-        return ("nvidia-smi-probe-busy", vec![]);
-    };
-    // Do not evaluate arbitrary shell commands or a user-provided executable
-    // path. Missing drivers/tools are reported as unknown, never fake zero.
-    let Some(tool) = [
-        "/usr/bin/nvidia-smi",
-        "/usr/local/bin/nvidia-smi",
-        "/usr/local/nvidia/bin/nvidia-smi",
-    ]
-    .into_iter()
-    .find(|p| Path::new(p).is_file()) else {
-        return ("nvidia-smi-unavailable", vec![]);
-    };
-    let result = tokio::time::timeout(Duration::from_secs(3), async {
-        let mut child = tokio::process::Command::new(tool)
-            .args([
-                "--query-gpu=index,name,memory.total,memory.free,compute_cap,driver_version,mig.mode.current",
-                "--format=csv,noheader,nounits",
-            ])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("LC_ALL", "C")
+#[cfg(windows)]
+const NVIDIA_TOOLS: &[&str] = &[
+    r"C:\Windows\System32\nvidia-smi.exe",
+    r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+];
+#[cfg(not(windows))]
+const NVIDIA_TOOLS: &[&str] = &[
+    "/usr/bin/nvidia-smi",
+    "/usr/local/bin/nvidia-smi",
+    "/usr/local/nvidia/bin/nvidia-smi",
+];
+
+// Both commands have fixed executable paths, fixed arguments, no stdin and a
+// scrubbed process environment. Never invoke a user-supplied PATH or shell.
+async fn bounded_probe(tool: &str, args: &[&str], limit: u64, seconds: u64) -> Option<String> {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        let mut command = tokio::process::Command::new(tool);
+        command.args(args).env_clear();
+        #[cfg(windows)]
+        command
+            .env("SystemRoot", r"C:\Windows")
+            .env("WINDIR", r"C:\Windows")
+            .env("PATH", r"C:\Windows\System32")
+            .env(
+                "PSModulePath",
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules",
+            );
+        #[cfg(not(windows))]
+        command.env("PATH", "/usr/bin:/bin").env("LC_ALL", "C");
+        let mut child = command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -262,18 +268,89 @@ async fn nvidia_gpus() -> (&'static str, Vec<Gpu>) {
         child
             .stdout
             .take()?
-            .take(65_537)
+            .take(limit + 1)
             .read_to_end(&mut out)
             .await
             .ok()?;
-        if out.len() > 65_536 || !child.wait().await.ok()?.success() {
+        if u64::try_from(out.len()).ok()? > limit || !child.wait().await.ok()?.success() {
             return None;
         }
-        parse_gpus(std::str::from_utf8(&out).ok()?)
+        String::from_utf8(out).ok()
     })
-    .await;
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(any(windows, test))]
+fn windows_memory_info(text: &str) -> Option<(u64, u64)> {
+    // Win32_OperatingSystem returns the two quantities in KiB. Reject
+    // localized, partial, repeated, non-numeric and overflowing observations.
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.contains(['\r', '\n']) {
+        return None;
+    }
+    let (total, available) = text.split_once(',')?;
+    let kib = |value: &str| {
+        let value = value.trim();
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        value.parse::<u64>().ok()?.checked_mul(1024)
+    };
+    let (total, available) = (kib(total)?, kib(available)?);
+    (total > 0 && available <= total).then_some((total, available))
+}
+
+#[cfg(windows)]
+async fn windows_memory() -> Option<(u64, u64)> {
+    static PROBE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = PROBE_GATE.try_acquire().ok()?;
+    let tool = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    if !Path::new(tool).is_file() {
+        return None;
+    }
+    // The only PowerShell program is this literal, local, read-only CIM query.
+    // No profiles, user module path, interpolated command or remote target.
+    let script = r"$ErrorActionPreference='Stop'; $m=CimCmdlets\Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory; if (@($m).Count -ne 1 -or $null -eq $m.TotalVisibleMemorySize -or $null -eq $m.FreePhysicalMemory) { exit 1 }; [Console]::WriteLine(([string]$m.TotalVisibleMemorySize)+','+([string]$m.FreePhysicalMemory))";
+    let text = bounded_probe(
+        tool,
+        &[
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            script,
+        ],
+        256,
+        5,
+    )
+    .await?;
+    windows_memory_info(&text)
+}
+
+async fn nvidia_gpus() -> (&'static str, Vec<Gpu>) {
+    // Bound concurrent local hardware probes, even if multiple browser tabs
+    // refresh simultaneously. A busy probe is unknown, not GPU capacity zero.
+    static PROBE_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let Ok(_permit) = PROBE_GATE.try_acquire() else {
+        return ("nvidia-smi-probe-busy", vec![]);
+    };
+    // Do not evaluate arbitrary shell commands or a user-provided executable
+    // path. Missing drivers/tools are reported as unknown, never fake zero.
+    let Some(tool) = NVIDIA_TOOLS
+        .iter()
+        .copied()
+        .find(|p| Path::new(p).is_file())
+    else {
+        return ("nvidia-smi-unavailable", vec![]);
+    };
+    let result = bounded_probe(tool, &[
+        "--query-gpu=index,name,memory.total,memory.free,compute_cap,driver_version,mig.mode.current",
+        "--format=csv,noheader,nounits",
+    ], 65_536, 3).await.as_deref().and_then(parse_gpus);
     match result {
-        Ok(Some(gpus)) => ("nvidia-smi-observed", gpus),
+        Some(gpus) => ("nvidia-smi-observed", gpus),
         _ => ("nvidia-smi-unavailable-or-invalid", vec![]),
     }
 }
@@ -330,13 +407,25 @@ fn recommend(hardware: &Hardware, profile: Profile) -> Recommendation {
 }
 
 pub async fn snapshot(gpu_offload_supported: Option<bool>) -> Report {
+    #[cfg(target_os = "linux")]
     let (memory_total_bytes, physical_available) = std::fs::read_to_string("/proc/meminfo")
         .ok()
         .map_or((None, None), |s| memory_info(&s));
+    #[cfg(target_os = "linux")]
     let cgroup_headroom_bytes = std::fs::read_to_string("/proc/self/cgroup")
         .ok()
         .and_then(|s| cgroup_path(&s))
         .and_then(|relative| cgroup_headroom(Path::new("/sys/fs/cgroup"), &relative));
+    #[cfg(windows)]
+    let (memory_total_bytes, physical_available) = windows_memory()
+        .await
+        .map_or((None, None), |(total, available)| {
+            (Some(total), Some(available))
+        });
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let (memory_total_bytes, physical_available) = (None, None);
+    #[cfg(not(target_os = "linux"))]
+    let cgroup_headroom_bytes = None;
     let memory_available_bytes = physical_available
         .map(|available| cgroup_headroom_bytes.map_or(available, |limit| available.min(limit)));
     #[cfg(feature = "inference")]
@@ -356,7 +445,9 @@ pub async fn snapshot(gpu_offload_supported: Option<bool>) -> Report {
         memory_total_bytes,
         memory_available_bytes,
         cgroup_headroom_bytes,
-        cgroup_memory_observation: if cgroup_headroom_bytes.is_some() {
+        cgroup_memory_observation: if cfg!(windows) {
+            "Windows free physical memory observation; job limits are not measured"
+        } else if cgroup_headroom_bytes.is_some() {
             "visible finite cgroup headroom applied"
         } else {
             "no accessible finite cgroup limit; host estimate may not reflect quota"
@@ -371,7 +462,7 @@ pub async fn snapshot(gpu_offload_supported: Option<bool>) -> Report {
             .map(|p| recommend(&hardware, p))
             .collect(),
         hardware,
-        scope: "read-only point-in-time Linux memory and NVIDIA observations; conservative starter estimates, not reservation, disk-capacity guarantee, actual GPU placement, benchmark or general model compatibility",
+        scope: "read-only point-in-time host memory and NVIDIA observations; conservative starter estimates, not reservation, disk-capacity guarantee, actual GPU placement, benchmark or general model compatibility",
     }
 }
 
@@ -380,6 +471,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn memory_and_cgroup_bounds_are_conservative() {
         assert_eq!(
             memory_info("MemTotal: 2048 kB\nMemAvailable: 1024 kB\n"),
@@ -410,6 +502,30 @@ mod tests {
         std::fs::write(child.join("memory.current"), "9000").unwrap();
         assert_eq!(cgroup_headroom(tmp.path(), Path::new("child")), Some(0));
         assert_eq!(cgroup_headroom(tmp.path(), Path::new("missing")), None);
+    }
+
+    #[test]
+    fn windows_memory_observation_requires_two_valid_kib_values() {
+        assert_eq!(
+            windows_memory_info("16777216,9437184\r\n"),
+            Some((16 * GIB, 9 * GIB))
+        );
+        assert_eq!(windows_memory_info("123,0"), Some((123 * 1024, 0)));
+        for invalid in [
+            "",
+            "0,0",
+            "0,1",
+            "42,43",
+            "1,2,3",
+            "10,2\n10,2",
+            "10,\n2",
+            "-1,0",
+            "+1,1",
+            "100,N/A",
+            "18446744073709551615,1",
+        ] {
+            assert_eq!(windows_memory_info(invalid), None, "{invalid}");
+        }
     }
 
     #[test]

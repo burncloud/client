@@ -35,7 +35,10 @@ impl Server {
             .env("BURNCLOUD_MODELS", root.path().join("models"))
             .env_remove("BURNCLOUD_REGISTRY")
             .env_remove("BURNCLOUD_REGISTRY_TOKEN")
-            .env("BURNCLOUD_P2P", "direct")
+            .env(
+                "BURNCLOUD_P2P",
+                if cfg!(windows) { "off" } else { "direct" },
+            )
             .env("BURNCLOUD_P2P_PORT", "0")
             .env("BURNCLOUD_P2P_PARALLELISM", "4")
             .env("TOKIO_WORKER_THREADS", "2")
