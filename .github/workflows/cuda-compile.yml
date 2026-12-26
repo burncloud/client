@@ -10,6 +10,9 @@ on:
     paths:
       - '.github/workflows/cuda-compile.yml'
       - '.github/workflows/main-candidate-endurance.yml'
+      - '.github/workflows/extended-candidate-endurance.yml'
+      - 'ci/extended-endurance-request.json'
+      - 'scripts/test-runtime-resilience.py'
       - 'scripts/select-endurance-artifact.py'
       - 'scripts/test-select-endurance-artifact.py'
       - 'Cargo.toml'
@@ -28,6 +31,9 @@ on:
     paths:
       - '.github/workflows/cuda-compile.yml'
       - '.github/workflows/main-candidate-endurance.yml'
+      - '.github/workflows/extended-candidate-endurance.yml'
+      - 'ci/extended-endurance-request.json'
+      - 'scripts/test-runtime-resilience.py'
       - 'scripts/select-endurance-artifact.py'
       - 'scripts/test-select-endurance-artifact.py'
       - 'Cargo.toml'
@@ -86,6 +92,13 @@ jobs:
           BURNCLOUD_CUDA_ROOT="$RUNNER_TEMP/burncloud-cuda13" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/burncloud-cuda-target" \
             bash scripts/cuda-compile-preflight.sh 2>&1 | tee "$RUNNER_TEMP/cuda-compile.log"
+      - name: Measure disposable CUDA package without publishing (no recipient)
+        if: steps.recipient.outputs.enabled != 'true'
+        run: |
+          python3 scripts/private-cuda-test-artifact.py --measure-only \
+            --binary "$RUNNER_TEMP/burncloud-cuda-target/release/burncloud" \
+            --toolkit "$RUNNER_TEMP/burncloud-cuda13" --build-log "$RUNNER_TEMP/cuda-compile.log" --out "$RUNNER_TEMP/private-cuda-measurement"
+          test ! -e "$RUNNER_TEMP/private-cuda-measurement"
       - name: Stage encrypted internal CUDA test payload (no plaintext upload)
         if: steps.recipient.outputs.enabled == 'true'
         env:

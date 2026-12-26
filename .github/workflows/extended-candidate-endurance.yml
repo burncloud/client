@@ -1,0 +1,125 @@
+name: Extended main candidate endurance (4 hours CPU)
+on:
+  workflow_run:
+    workflows: ["Rust"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rust_run_id:
+        description: Successful Rust run ID for this exact main SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  select-request:
+    # Reruns of the Rust source workflow must not automatically repeat the soak.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt == 1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.request.outputs.enabled }}
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select explicit one-time request for this exact source
+        id: request
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Older successful main runs can finish after this workflow appears.
+          # Do not execute any new script from a pre-marker source.
+          git rev-parse --verify HEAD^ >/dev/null
+          if git diff --quiet HEAD^ HEAD -- ci/extended-endurance-request.json; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -c 'import os,runpy; enabled=runpy.run_path("scripts/select-endurance-artifact.py")["auto_requested"](os.environ["SOURCE_SHA"]); print("enabled="+str(enabled).lower())' >> "$GITHUB_OUTPUT"
+  exact-main-candidate:
+    needs: select-request
+    if: needs.select-request.outputs.enabled == 'true'
+    concurrency:
+      group: extended-main-${{ github.event.workflow_run.head_sha || github.sha }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 265
+    env:
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.rust_run_id }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Test exact artifact selection without network or credentials
+        run: python3 scripts/test-select-endurance-artifact.py
+      - name: Select exact original candidate from successful Rust run
+        id: original
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/source-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?name=burncloud-node-linux-x86_64&per_page=100" > "$RUNNER_TEMP/candidate-artifacts.json"
+          python3 scripts/select-endurance-artifact.py --metadata "$RUNNER_TEMP/candidate-artifacts.json" --source-run "$SOURCE_RUN_ID" --source-sha "$SOURCE_SHA" --run-metadata "$RUNNER_TEMP/source-run.json" --repository "$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: burncloud-node-linux-x86_64
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          path: ${{ runner.temp }}/original-candidate
+      - name: Re-read original exact-ID raw ZIP and compare three files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.original.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.original.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          GITHUB_RUN_ID="$SOURCE_RUN_ID" GITHUB_SHA="$SOURCE_SHA" \
+            python3 scripts/verify-uploaded-candidate.py --dist "$RUNNER_TEMP/original-candidate" > "$RUNNER_TEMP/endurance-readback.json"
+          cat "$RUNNER_TEMP/endurance-readback.json"
+      - name: Actual uninterrupted four-hour inference and recovery
+        timeout-minutes: 255
+        run: |
+          set -euo pipefail
+          orig="$RUNNER_TEMP/original-candidate"
+          set -- "$orig"/burncloud-node-*-linux-x86_64.tar.gz
+          test "$#" = 1
+          archive="$1"
+          mkdir "$RUNNER_TEMP/exact-candidate"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/exact-candidate"
+          package="$RUNNER_TEMP/exact-candidate/$(basename "$archive" .tar.gz)"
+          chat=f535f83ec568d040f88ddc04a199fa6da90923bbb41d4dcaed02caa924d6ef57
+          embed=797b70c4edf85907fe0a49eb85811256f65fa0f7bf52166b147fd16be2be4662
+          curl -fLsS --retry 2 --max-time 300 "https://registry.ollama.ai/v2/library/smollm2/blobs/sha256:$chat" -o "$RUNNER_TEMP/chat.gguf"
+          curl -fLsS --retry 2 --max-time 300 "https://registry.ollama.ai/v2/library/all-minilm/blobs/sha256:$embed" -o "$RUNNER_TEMP/embed.gguf"
+          printf '%s  %s\n%s  %s\n' "$chat" "$RUNNER_TEMP/chat.gguf" "$embed" "$RUNNER_TEMP/embed.gguf" | sha256sum -c
+          python3 "$package/scripts/test-runtime-resilience.py" --binary "$package/burncloud" --manifest "$orig/release-candidate.json" --chat "$RUNNER_TEMP/chat.gguf" --embed "$RUNNER_TEMP/embed.gguf" --seconds 14400 --concurrency 4 --report "$RUNNER_TEMP/endurance-report.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extended-main-candidate-endurance-evidence
+          path: |
+            ${{ runner.temp }}/endurance-readback.json
+            ${{ runner.temp }}/endurance-report.json
+          if-no-files-found: error
+          retention-days: 7

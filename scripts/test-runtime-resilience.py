@@ -346,7 +346,7 @@ def main():
     args = parser.parse_args()
     for name in ('binary', 'manifest', 'chat', 'embed'):
         setattr(args, name, getattr(args, name).resolve(strict=True))
-    require(1 <= args.seconds <= 3600, 'seconds must be from 1 to 3600')
+    require(1 <= args.seconds <= 14400, 'seconds must be from 1 to 14400')
     require(2 <= args.concurrency <= 8, 'concurrency must be from 2 to 8')
     if args.report is not None:
         require(not args.report.exists(), 'report already exists')
