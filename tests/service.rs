@@ -35,7 +35,10 @@ impl Server {
             .env("BURNCLOUD_MODELS", root.path().join("models"))
             .env_remove("BURNCLOUD_REGISTRY")
             .env_remove("BURNCLOUD_REGISTRY_TOKEN")
-            .env("BURNCLOUD_P2P", "direct")
+            .env(
+                "BURNCLOUD_P2P",
+                if cfg!(windows) { "off" } else { "direct" },
+            )
             .env("BURNCLOUD_P2P_PORT", "0")
             .env("BURNCLOUD_P2P_PARALLELISM", "4")
             .env("TOKIO_WORKER_THREADS", "2")
@@ -354,47 +357,71 @@ async fn real_models() -> Result<()> {
         .send()
         .await?;
     assert_eq!(invalid.status(), 400);
-    // First acquire each real weight on a second node. Then fetch from both
-    // nodes without the registry, and actually load the result.
-    let second = Server::start().await?;
-    let receiver = Server::start().await?;
-    for model in ["vector", "restored"] {
-        let sharing = json!({"model":model});
-        let a = s.post("/api/p2p/share", sharing.clone()).await?;
-        let mut fetch = json!({"model":model,"tickets":[a["ticket"]],"stream":false});
-        second.post("/api/p2p/fetch", fetch.clone()).await?;
-        let b = second.post("/api/p2p/share", sharing).await?;
-        fetch["tickets"] = json!([a["ticket"], b["ticket"]]);
-        receiver.post("/api/p2p/fetch", fetch).await?;
-        let state: Value =
-            serde_json::from_str(&receiver.cli(&["p2p", "status", "--json"]).await?)?;
-        assert_eq!(state["last"]["origin_bytes"], 0);
-        assert_eq!(state["last"]["peers"], 2);
-        assert_eq!(state["last"]["peer_bytes"], a["size"]);
-        assert_eq!(state["last"]["digest"], a["digest"]);
-        if model == "vector" {
-            let result = receiver
-                .post("/api/embed", json!({"model":model,"input":"hello"}))
+    // Windows is a local-only pilot until owner-only ACLs are verified.
+    // It must refuse sharing real weights and retain the verified local models.
+    if cfg!(windows) {
+        for model in ["vector", "restored"] {
+            let before = s.post("/api/verify", json!({"model":model})).await?;
+            let rejected = s
+                .client
+                .post(format!("{}/api/p2p/share", s.url))
+                .json(&json!({"model":model}))
+                .send()
                 .await?;
-            assert_eq!(result["embeddings"][0].as_array().unwrap().len(), 384);
-        } else {
-            let result = receiver
-                .post(
-                    "/api/chat",
-                    json!({"model":model,"messages":messages,"stream":false,"options":opts}),
-                )
-                .await?;
-            assert!(
-                !result["message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .is_empty()
+            assert_eq!(rejected.status(), 400);
+            assert_eq!(
+                rejected.json::<Value>().await?["error"],
+                "P2P is disabled by BURNCLOUD_P2P"
             );
+            assert_eq!(s.post("/api/verify", json!({"model":model})).await?, before);
         }
-        receiver.cli(&["rm", model]).await?;
-        second.cli(&["rm", model]).await?;
-        let state: Value = serde_json::from_str(&second.cli(&["p2p", "status", "--json"]).await?)?;
+        let state: Value = serde_json::from_str(&s.cli(&["p2p", "status", "--json"]).await?)?;
+        assert_eq!(state["enabled"], false);
         assert_eq!(state["shares"], json!([]));
+    } else {
+        // First acquire each real weight on a second node. Then fetch from both
+        // nodes without the registry, and actually load the result.
+        let second = Server::start().await?;
+        let receiver = Server::start().await?;
+        for model in ["vector", "restored"] {
+            let sharing = json!({"model":model});
+            let a = s.post("/api/p2p/share", sharing.clone()).await?;
+            let mut fetch = json!({"model":model,"tickets":[a["ticket"]],"stream":false});
+            second.post("/api/p2p/fetch", fetch.clone()).await?;
+            let b = second.post("/api/p2p/share", sharing).await?;
+            fetch["tickets"] = json!([a["ticket"], b["ticket"]]);
+            receiver.post("/api/p2p/fetch", fetch).await?;
+            let state: Value =
+                serde_json::from_str(&receiver.cli(&["p2p", "status", "--json"]).await?)?;
+            assert_eq!(state["last"]["origin_bytes"], 0);
+            assert_eq!(state["last"]["peers"], 2);
+            assert_eq!(state["last"]["peer_bytes"], a["size"]);
+            assert_eq!(state["last"]["digest"], a["digest"]);
+            if model == "vector" {
+                let result = receiver
+                    .post("/api/embed", json!({"model":model,"input":"hello"}))
+                    .await?;
+                assert_eq!(result["embeddings"][0].as_array().unwrap().len(), 384);
+            } else {
+                let result = receiver
+                    .post(
+                        "/api/chat",
+                        json!({"model":model,"messages":messages,"stream":false,"options":opts}),
+                    )
+                    .await?;
+                assert!(
+                    !result["message"]["content"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .is_empty()
+                );
+            }
+            receiver.cli(&["rm", model]).await?;
+            second.cli(&["rm", model]).await?;
+            let state: Value =
+                serde_json::from_str(&second.cli(&["p2p", "status", "--json"]).await?)?;
+            assert_eq!(state["shares"], json!([]));
+        }
     }
     s.cli(&["rm", "restored", "vector", "alias"]).await?;
     let left = s

@@ -325,10 +325,15 @@ impl Network {
         for t in cfg.peers.values() {
             t.validate()?;
         }
-        let mode = crate::config::var("BURNCLOUD_P2P").unwrap_or_else(|_| "direct".into());
+        let mode = crate::config::var("BURNCLOUD_P2P")
+            .unwrap_or_else(|_| if cfg!(windows) { "off" } else { "direct" }.into());
         ensure!(
             matches!(mode.as_str(), "off" | "direct" | "relay"),
             "BURNCLOUD_P2P must be off, direct or relay"
+        );
+        ensure!(
+            !cfg!(windows) || mode == "off",
+            "Windows private P2P identity ACL and lifecycle are not yet verified; native Windows pilot is local-only"
         );
         let rate = |name| -> Result<Limits> {
             let n = number(name, 0, 0, 1 << 40)?;
