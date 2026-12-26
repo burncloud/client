@@ -7,14 +7,16 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import tarfile
 import tempfile
 
 MANIFEST_SHA = "fce66717a81c510ffeb89ecc3e79849ab34af3b80139f750876d9033e31d71c2"
-MAX_CIPHER = 250 * 1024 * 1024
 ROOT = Path(__file__).resolve().parent.parent
+PARTS = runpy.run_path(str(ROOT / "scripts/private-cuda-parts.py"))
+MAX_CIPHER = PARTS["MAX_CIPHER"]
 
 def require(ok, msg):
     if not ok:
@@ -84,13 +86,47 @@ def enforce_cipher_limit(dest):
 
 def encrypt(plain, cert, dest):
     require(not dest.exists(), "refuse to overwrite ciphertext")
+    require(0 < plain.stat().st_size < MAX_CIPHER, "gzip package cannot fit bounded ciphertext")
     subprocess.run(["openssl","cms","-encrypt","-binary","-aes-256-gcm","-in",str(plain),
         "-outform","DER","-out",str(dest),"-recip",str(cert),"-keyopt","rsa_padding_mode:oaep",
         "-keyopt","rsa_oaep_md:sha256","-keyopt","rsa_mgf1_md:sha256"],check=True,timeout=300)
     enforce_cipher_limit(dest)
 
+REQUEST_PATH = "ci/private-cuda-request.json"
+
+def requested_existing_recipient(root,before,source,committed):
+    """Explicit one-time main request may reuse the already authorized public cert."""
+    def git(*args):
+        return command("git","-C",str(root),*args)
+    if git("diff","--name-only","--no-renames",before,source,"--",REQUEST_PATH)!=REQUEST_PATH:
+        return False
+    require(git("rev-parse","--is-shallow-repository")=="false","full history required for recipient request")
+    require(git("rev-parse",source+"^")==before,"request must compare exact first parent")
+    def read(commit,required):
+        entry=git("ls-tree",commit,"--",REQUEST_PATH)
+        if not entry and not required:return None
+        require(re.fullmatch(r"100644 blob [0-9a-f]{40}\t"+re.escape(REQUEST_PATH),entry),"recipient request must be tracked regular JSON")
+        raw=git("show",commit+":"+REQUEST_PATH)
+        require(len(raw)<=1024,"recipient request too large")
+        obj=PARTS["parse"](raw.encode())
+        require(isinstance(obj,dict) and set(obj)=={"schema","request_id","recipient_certificate_sha256"} and
+                type(obj["schema"]) is int and obj["schema"]==1 and
+                isinstance(obj["request_id"],str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{7,63}",obj["request_id"]) and
+                isinstance(obj["recipient_certificate_sha256"],str) and re.fullmatch(r"[0-9a-f]{64}",obj["recipient_certificate_sha256"]),
+                "invalid recipient request")
+        return obj
+    current=read(source,True)
+    previous=read(before,False)
+    if previous and previous["request_id"]==current["request_id"]:return False
+    for prior in git("log","--first-parent","--format=%H",before,"--",REQUEST_PATH).splitlines():
+        old=read(prior,False)
+        if old and old["request_id"]==current["request_id"]:return False
+    der=subprocess.check_output(["openssl","x509","-in",str(committed),"-outform","DER"],timeout=30)
+    require(hashlib.sha256(der).hexdigest()==current["recipient_certificate_sha256"],"requested recipient certificate mismatch")
+    return True
+
 def authorized_recipient(root, event, ref, before, source, manual):
-    """Return certificate base64 only for an explicit manual run or new main cert."""
+    """Return certificate base64 only for an explicit manual run, new main cert, or fresh existing-recipient marker."""
     if ref != "refs/heads/main":
         return None
     if event == "workflow_dispatch":
@@ -107,6 +143,8 @@ def authorized_recipient(root, event, ref, before, source, manual):
     result = subprocess.run(["git","-C",str(root),"diff","--quiet",before,source,"--",relative],
                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
     require(result.returncode in (0,1), "could not establish exact certificate change")
+    if requested_existing_recipient(root,before,source,committed):
+        return base64.b64encode(committed.read_bytes()).decode("ascii")
     if result.returncode == 0:
         return None
     return base64.b64encode(committed.read_bytes()).decode("ascii")
@@ -190,11 +228,9 @@ def main():
         encrypted=work/"candidate.cms"
         encrypt(archive,cert,encrypted)
         print("CUDA encrypted measurement: "+json.dumps(measure_package(binary,archive,encrypted),sort_keys=True),flush=True)
-        a.out.mkdir()
-        shutil.move(encrypted,a.out/"candidate.cms")
-        encrypted=a.out/"candidate.cms"
-        transport={**record,"encrypted_sha256":sha(encrypted),"encrypted_bytes":encrypted.stat().st_size,
-                   "inner_archive_sha256":sha(archive),"format":"CMS AuthEnvelopedData AES-256-GCM RSA-OAEP SHA-256"}
-        (a.out/"transport.json").write_text(json.dumps(transport,indent=2)+"\n")
+        publish=work/"publish"
+        transport=PARTS["stage"](encrypted,{**record,"inner_archive_sha256":sha(archive)},publish)
+        require(PARTS["verify_local"](publish,source,run)==transport,"staged split transport verification failed")
+        shutil.move(publish,a.out)
         print(json.dumps(transport,indent=2))
 if __name__=="__main__": main()

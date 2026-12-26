@@ -21,7 +21,9 @@ on:
       - 'scripts/fetch-cuda-redist.py'
       - 'scripts/cuda-compile-preflight.sh'
       - 'ci/private-cuda-recipient.pem'
+      - 'ci/private-cuda-request.json'
       - 'scripts/private-cuda-test-artifact.py'
+      - 'scripts/private-cuda-parts.py'
       - 'scripts/test-private-cuda-test-artifact.py'
       - 'scripts/verify-private-cuda-upload.py'
       - 'scripts/verify-uploaded-candidate.py'
@@ -42,7 +44,9 @@ on:
       - 'scripts/fetch-cuda-redist.py'
       - 'scripts/cuda-compile-preflight.sh'
       - 'ci/private-cuda-recipient.pem'
+      - 'ci/private-cuda-request.json'
       - 'scripts/private-cuda-test-artifact.py'
+      - 'scripts/private-cuda-parts.py'
       - 'scripts/test-private-cuda-test-artifact.py'
       - 'scripts/verify-private-cuda-upload.py'
       - 'scripts/verify-uploaded-candidate.py'
@@ -63,7 +67,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Install build-only prerequisites
         run: |
           sudo apt-get update
@@ -100,6 +104,7 @@ jobs:
             --toolkit "$RUNNER_TEMP/burncloud-cuda13" --build-log "$RUNNER_TEMP/cuda-compile.log" --out "$RUNNER_TEMP/private-cuda-measurement"
           test ! -e "$RUNNER_TEMP/private-cuda-measurement"
       - name: Stage encrypted internal CUDA test payload (no plaintext upload)
+        id: stage
         if: steps.recipient.outputs.enabled == 'true'
         env:
           RECIPIENT_CERT_B64: ${{ steps.recipient.outputs.certificate }}
@@ -108,20 +113,44 @@ jobs:
           python3 scripts/private-cuda-test-artifact.py \
             --binary "$RUNNER_TEMP/burncloud-cuda-target/release/burncloud" \
             --toolkit "$RUNNER_TEMP/burncloud-cuda13" --build-log "$RUNNER_TEMP/cuda-compile.log" --out "$RUNNER_TEMP/private-cuda-transport"
+          if test -f "$RUNNER_TEMP/private-cuda-transport/part-02/transport.json"; then
+            echo "part2=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "part2=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
         if: steps.recipient.outputs.enabled == 'true'
-        id: encrypted_upload
+        id: encrypted_upload_one
         with:
-          name: burncloud-node-cuda-private-test
+          name: burncloud-node-cuda-private-test-part-01
           path: |
-            ${{ runner.temp }}/private-cuda-transport/candidate.cms
-            ${{ runner.temp }}/private-cuda-transport/transport.json
+            ${{ runner.temp }}/private-cuda-transport/part-01/candidate.cms.part-01
+            ${{ runner.temp }}/private-cuda-transport/part-01/transport.json
+          compression-level: 0
           if-no-files-found: error
           retention-days: 3
-      - name: Exact-ID raw ciphertext artifact readback
+      - uses: actions/upload-artifact@v4
+        if: steps.recipient.outputs.enabled == 'true' && steps.stage.outputs.part2 == 'true'
+        id: encrypted_upload_two
+        with:
+          name: burncloud-node-cuda-private-test-part-02
+          path: |
+            ${{ runner.temp }}/private-cuda-transport/part-02/candidate.cms.part-02
+            ${{ runner.temp }}/private-cuda-transport/part-02/transport.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Exact-ID raw ciphertext part 1 readback
         if: steps.recipient.outputs.enabled == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.encrypted_upload.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ steps.encrypted_upload.outputs.artifact-digest }}
-        run: python3 scripts/verify-private-cuda-upload.py --dist "$RUNNER_TEMP/private-cuda-transport"
+          ARTIFACT_ID: ${{ steps.encrypted_upload_one.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.encrypted_upload_one.outputs.artifact-digest }}
+        run: python3 scripts/verify-private-cuda-upload.py --dist "$RUNNER_TEMP/private-cuda-transport" --slot 1
+      - name: Exact-ID raw ciphertext part 2 readback
+        if: steps.recipient.outputs.enabled == 'true' && steps.stage.outputs.part2 == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.encrypted_upload_two.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.encrypted_upload_two.outputs.artifact-digest }}
+        run: python3 scripts/verify-private-cuda-upload.py --dist "$RUNNER_TEMP/private-cuda-transport" --slot 2
