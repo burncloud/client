@@ -10,6 +10,8 @@ on:
       - 'scripts/fetch-cuda-redist-windows.py'
       - 'scripts/test-fetch-cuda-redist-windows.py'
       - 'scripts/cuda-compile-preflight-windows.ps1'
+      - 'scripts/windows-native-build-tools.ps1'
+      - 'scripts/test-windows-native-build-tools.ps1'
       - 'scripts/windows-gpu-telemetry.ps1'
       - 'scripts/test-windows-gpu-telemetry.ps1'
   pull_request:
@@ -21,6 +23,8 @@ on:
       - 'scripts/fetch-cuda-redist-windows.py'
       - 'scripts/test-fetch-cuda-redist-windows.py'
       - 'scripts/cuda-compile-preflight-windows.ps1'
+      - 'scripts/windows-native-build-tools.ps1'
+      - 'scripts/test-windows-native-build-tools.ps1'
       - 'scripts/windows-gpu-telemetry.ps1'
       - 'scripts/test-windows-gpu-telemetry.ps1'
 permissions:
@@ -42,8 +46,14 @@ jobs:
           $vsVersion = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -version '[17.0,18.0)' -property installationVersion)
           if ($LASTEXITCODE -ne 0 -or $vsVersion.Count -ne 1 -or $vsVersion[0] -notmatch '^17\.') { throw 'VS 2022 x64 not available on runner; refusing SDK download' }
           Write-Output "VS2022 installation version: $($vsVersion[0])"
-          Get-Command ninja.exe -CommandType Application -ErrorAction Stop | Select-Object Source
-          rustup toolchain install 1.92.0 --profile minimal
+          . ./scripts/windows-native-build-tools.ps1
+          $vsPath = @(& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -version '[17.0,18.0)' -property installationPath)
+          if ($LASTEXITCODE -ne 0 -or $vsPath.Count -ne 1) { throw 'Expected one VS installation' }
+          $ninja = Resolve-NativeToolPath -Root $vsPath[0] -Relative 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
+          & $ninja --version
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned native Ninja unavailable' }
+          & ./scripts/test-windows-native-build-tools.ps1
+          rustup toolchain install 1.92.0 --profile minimal --component rustfmt
           if ($LASTEXITCODE -ne 0) { throw 'rustup failed' }
           rustup override set 1.92.0
           if ($LASTEXITCODE -ne 0) { throw 'rustup override failed' }

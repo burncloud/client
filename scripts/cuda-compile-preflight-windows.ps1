@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Target
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-native-build-tools.ps1')
 Set-Location (Join-Path $PSScriptRoot '..')
 $Toolkit = (Resolve-Path $Toolkit).Path
 $Target = [IO.Path]::GetFullPath($Target)
@@ -17,9 +18,6 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer
 $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -version '[17.0,18.0)' -property installationPath)
 if ($LASTEXITCODE -ne 0 -or @($vs).Count -ne 1 -or -not $vs) { throw 'Visual Studio 2022 x64 toolchain unavailable' }
 & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-$cl = (Get-Command cl.exe -CommandType Application -ErrorAction Stop).Source
-$dumpbin = (Get-Command dumpbin.exe -CommandType Application -ErrorAction Stop).Source
-$ninja = (Get-Command ninja.exe -CommandType Application -ErrorAction Stop).Source
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -and $env:VSCMD_ARG_TGT_ARCH -ne 'amd64') {
     throw 'Expected x64 Visual Studio developer environment'
 }
@@ -29,6 +27,22 @@ if ($env:VCToolsVersion -notmatch '^14\.[34][0-9]\.') {
     throw 'Expected CUDA 13.0.2 compatible VS2022 v143 toolset'
 }
 Write-Output "MSVC tools version: $env:VCToolsVersion"
+# VS and Chocolatey can both provide Ninja. Get-Command .Source returns an
+# array on this actual runner, which would become one invalid CMake filename.
+# Use exact paths owned by the selected VS installation, never concatenate PATH results.
+$vsRoot = [IO.Path]::GetFullPath($vs).TrimEnd('\')
+$toolsRoot = [IO.Path]::GetFullPath($env:VCToolsInstallDir)
+if (-not $toolsRoot.StartsWith($vsRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'MSVC tools are outside the selected Visual Studio installation'
+}
+$cl = Resolve-NativeToolPath -Root $toolsRoot -Relative 'bin/Hostx64/x64/cl.exe'
+$dumpbin = Resolve-NativeToolPath -Root $toolsRoot -Relative 'bin/Hostx64/x64/dumpbin.exe'
+$ninja = Resolve-NativeToolPath -Root $vsRoot -Relative 'Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe'
+$ninjaVersion = @(& $ninja --version)
+if ($LASTEXITCODE -ne 0 -or $ninjaVersion.Count -ne 1 -or $ninjaVersion[0] -notmatch '^[0-9]+\.[0-9]+') {
+    throw 'Pinned native Ninja cannot execute its version query'
+}
+Write-Output "Ninja $($ninjaVersion[0]): $ninja"
 $nvcc = Join-Path $Toolkit 'bin/nvcc.exe'
 $cuobjdump = Join-Path $Toolkit 'bin/cuobjdump.exe'
 foreach ($relative in @('bin/nvcc.exe','bin/cuobjdump.exe','include/cuda.h',
@@ -66,12 +80,14 @@ $values = @{}
 foreach ($line in (Get-Content $cache[0].FullName)) {
     if ($line -match '^([A-Za-z0-9_]+):[^=]+=(.*)$') { $values[$Matches[1]] = $Matches[2] }
 }
-foreach ($key in @('GGML_CUDA','GGML_NATIVE','CMAKE_CUDA_ARCHITECTURES','CMAKE_CUDA_COMPILER','CMAKE_GENERATOR')) {
+foreach ($key in @('GGML_CUDA','GGML_NATIVE','CMAKE_CUDA_ARCHITECTURES','CMAKE_CUDA_COMPILER','CMAKE_CUDA_HOST_COMPILER','CMAKE_MAKE_PROGRAM','CMAKE_GENERATOR')) {
     Write-Output "$key=$($values[$key])"
 }
 if ($values['GGML_CUDA'] -ne 'ON' -or $values['GGML_NATIVE'] -ne 'OFF' -or
     $values['CMAKE_CUDA_ARCHITECTURES'] -ne '86-real' -or $values['CMAKE_GENERATOR'] -ne 'Ninja' -or
-    [IO.Path]::GetFullPath($values['CMAKE_CUDA_COMPILER']) -ine $nvcc) {
+    [IO.Path]::GetFullPath($values['CMAKE_CUDA_COMPILER']) -ine $nvcc -or
+    [IO.Path]::GetFullPath($values['CMAKE_CUDA_HOST_COMPILER']) -ine $cl -or
+    [IO.Path]::GetFullPath($values['CMAKE_MAKE_PROGRAM']) -ine $ninja) {
     throw 'Unexpected actual CMake CUDA configuration'
 }
 $outputs = @(Get-ChildItem "$Target/release/build/llama-cpp-sys-*/output")
