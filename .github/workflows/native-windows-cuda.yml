@@ -1,0 +1,55 @@
+name: Native Windows CUDA compile preflight (no GPU)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/native-windows-cuda.yml'
+      - 'scripts/fetch-cuda-redist-windows.py'
+      - 'scripts/test-fetch-cuda-redist-windows.py'
+      - 'scripts/cuda-compile-preflight-windows.ps1'
+      - 'scripts/windows-gpu-telemetry.ps1'
+      - 'scripts/test-windows-gpu-telemetry.ps1'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/native-windows-cuda.yml'
+      - 'scripts/fetch-cuda-redist-windows.py'
+      - 'scripts/test-fetch-cuda-redist-windows.py'
+      - 'scripts/cuda-compile-preflight-windows.ps1'
+      - 'scripts/windows-gpu-telemetry.ps1'
+      - 'scripts/test-windows-gpu-telemetry.ps1'
+permissions:
+  contents: read
+jobs:
+  windows-sm86-build-only:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native build prerequisites and offline ZIP controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.92.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'rustup failed' }
+          rustup override set 1.92.0
+          if ($LASTEXITCODE -ne 0) { throw 'rustup override failed' }
+          python scripts/test-fetch-cuda-redist-windows.py
+          if ($LASTEXITCODE -ne 0) { throw 'offline guards failed' }
+          & ./scripts/test-windows-gpu-telemetry.ps1
+      - name: Fetch pinned NVIDIA Windows build-only toolkit
+        shell: pwsh
+        run: |
+          python scripts/fetch-cuda-redist-windows.py --dest "$env:RUNNER_TEMP/burncloud-cuda13-native"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows toolkit integrity failed' }
+      - name: Compile actual native Windows CUDA SM86, no candidate execution
+        shell: pwsh
+        run: |
+          & ./scripts/cuda-compile-preflight-windows.ps1 -Toolkit "$env:RUNNER_TEMP/burncloud-cuda13-native" -Target "$env:RUNNER_TEMP/burncloud-cuda-target"
