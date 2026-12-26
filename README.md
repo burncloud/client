@@ -270,3 +270,11 @@ python3 scripts/check_sdks.py
 主分支每个成功的 Rust 构建均启动一次独立 45 分钟 CPU 耐久验收：读取该次构建的原始制品并验证摘要，再从同一解压二进制执行四路并发真实文本和向量推理、过载保护、重启恢复及权重复核。需更长测试时，在主分支正常合并新增或轮换 `ci/extended-endurance-request.json` 的唯一 request_id 后，该精确主分支 SHA 的首次成功 Rust 构建会触发一次 4 小时连续推理；未变更或曾用过的 request_id、普通提交及 Rust 重跑不会触发长测。也可以在 GitHub Actions 的 `Extended main candidate endurance (4 hours CPU)` 中指定当前 main 精确 SHA 的成功 Rust run ID，明确手动触发一次。不同版本或中断的测试记录不可拼接成一次连续测试；4 小时通过不等于 24 小时、物理 GPU、公网 P2P 或生产 SLA 验收。
 
 参见 [本地验证记录](docs/verification.md)。兼容性参照 [Ollama CLI](https://docs.ollama.com/cli)、[HTTP API](https://docs.ollama.com/api/introduction)、[Modelfile](https://docs.ollama.com/modelfile)。推理依赖 [llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs) 和 [llama.cpp](https://github.com/ggml-org/llama.cpp)。
+
+### 实验性 Router 本机 Worker 合同（非公网共享网络）
+
+普通本机 UI/API 行为不变；仅当显式设置 `BURNCLOUD_WORKER_PORT`（数字 IPv4 回环端口，0 用于隔离测试）、`BURNCLOUD_WORKER_MODEL`（精确规范模型名，如 `chat:latest`）、`BURNCLOUD_WORKER_SHA256`（`sha256:` 加完整权重摘要）、`BURNCLOUD_WORKER_KEY_FILE`（Unix 仅所有者可读的普通文件，随机长 Bearer 密钥）时，另开认证 Worker 回环接口。可选 `BURNCLOUD_WORKER_MAX_TOKENS`（默认 512，最多 4096）。没有公开监听、自动下载、外部注册或管理接口；未配置时无 Worker。
+
+每次进程启动共享接单默认关闭。由所有者使用原本机接口 `GET /api/worker/consent` 查询，`POST /api/worker/consent` 发送 `{"accepting_shared_work":true}` 明确启用才校验固定权重与模型清单并实际短推理预热；暂停共享使用 false。普通本机暂停或显式卸载同时撤销共享接单，普通本机恢复或重新预加载不自动重新共享。重启后本机接单默认行为不变，共享仍须明确启用。已经接纳的任务正常完成；不承诺排空即释放显存。
+
+Worker 仅提供认证 `GET /v1/models`（单一模型，真实授权、摘要、驻留和容量检查）及 `POST /v1/chat/completions`（有界纯文本，真实 JSON/SSE 用量；接受 Router 的默认 service_tier，不接受其它等级；共享响应含实际 token 数与明确的用量明细，当前每次创建新推理上下文，因此缓存命中为零；不支持分离的推理、音频或预测计量）。模型配置/文件元数据变化、卸载、排空、未授权或队列满时拒绝；不得用此回环接口对公网开放。假设本机文件由设备所有者信任和维护，不是对恶意本机管理员的硬件证明；模型驻留、文件一致性和实际显卡验收是不同证据。与真实 Router 双节点并发/故障和 WAN 的完整验收仍待完成。

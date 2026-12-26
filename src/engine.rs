@@ -218,6 +218,37 @@ impl Engine {
     }
 
     pub fn submit(&self, model: Model, path: PathBuf, body: Value, embed: bool) -> Result<Output> {
+        self.submit_with_consent(model, path, body, embed, None)
+    }
+
+    pub fn submit_shared(
+        &self,
+        model: Model,
+        path: PathBuf,
+        body: Value,
+        epoch: u64,
+    ) -> Result<Output> {
+        self.submit_with_consent(model, path, body, false, Some((epoch, true)))
+    }
+
+    pub fn submit_activation(
+        &self,
+        model: Model,
+        path: PathBuf,
+        body: Value,
+        epoch: u64,
+    ) -> Result<Output> {
+        self.submit_with_consent(model, path, body, false, Some((epoch, false)))
+    }
+
+    fn submit_with_consent(
+        &self,
+        model: Model,
+        path: PathBuf,
+        body: Value,
+        embed: bool,
+        shared: Option<(u64, bool)>,
+    ) -> Result<Output> {
         let mut options = Options::parse(&model.parameters, &body["options"])?;
         if model.parameters["num_thread"].is_null() && body["options"]["num_thread"].is_null() {
             if let Ok(val) = crate::config::var("BURNCLOUD_NUM_THREAD") {
@@ -236,11 +267,28 @@ impl Engine {
         // An empty unload request does not need GPU capability.
         let unload = empty_generation(&body, embed) && idle == Some(Duration::ZERO);
         ensure!(
+            shared.is_none() || !unload,
+            "shared worker cannot unload models"
+        );
+        ensure!(
             unload || options.num_gpu <= 0 || self.gpu_offload_supported,
             "GPU offload is unavailable; use num_gpu=0 or automatic num_gpu=-1"
         );
         let (tx, rx) = channel(32);
         let mut state = self.admission.lock();
+        // An explicit local unload is owner maintenance. Revoke shared
+        // eligibility under the very same admission/queue lock: no stale
+        // shared request can reopen or reload behind the owner.
+        if unload {
+            Admission::revoke_locked(&mut state);
+        }
+        if let Some((epoch, ready)) = shared {
+            if ready {
+                self.admission.require_shared(&mut state, epoch)?;
+            } else {
+                self.admission.require_activation(&mut state, epoch)?;
+            }
+        }
         let ticket = if unload {
             None
         } else {

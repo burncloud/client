@@ -85,7 +85,28 @@ fn openai_input(kind: Kind, b: &mut Value) -> Result<()> {
     Ok(())
 }
 
-pub async fn infer(app: App, m: Model, path: &str, mut b: Value, name: &str) -> Result<Response> {
+pub async fn infer(app: App, m: Model, path: &str, b: Value, name: &str) -> Result<Response> {
+    infer_with_consent(app, m, path, b, name, None).await
+}
+
+pub async fn infer_shared(
+    app: App,
+    m: Model,
+    b: Value,
+    name: &str,
+    epoch: u64,
+) -> Result<Response> {
+    infer_with_consent(app, m, "/v1/chat/completions", b, name, Some(epoch)).await
+}
+
+async fn infer_with_consent(
+    app: App,
+    m: Model,
+    path: &str,
+    mut b: Value,
+    name: &str,
+    shared: Option<u64>,
+) -> Result<Response> {
     let weights = app.store.path(&m.digest)?;
     let kind = match path {
         "/api/generate" => Kind::Generate,
@@ -166,8 +187,13 @@ pub async fn infer(app: App, m: Model, path: &str, mut b: Value, name: &str) -> 
             "use the chat endpoint for messages"
         );
     }
-    let mut rx = app.engine.submit(m, weights, b, false)?;
+    let mut rx = if let Some(epoch) = shared {
+        app.engine.submit_shared(m, weights, b, epoch)?
+    } else {
+        app.engine.submit(m, weights, b, false)?
+    };
     let mut wire = Wire::new(kind, name, include_usage);
+    wire.shared_billing = shared.is_some();
     if let Some(tools) = tool_mode {
         let (reply, metrics) = tools.collect(rx).await?;
         return Ok(wire.tool_response(reply, metrics, stream));
@@ -227,10 +253,19 @@ fn embeddings(path: &str, name: &str, mut v: Value, as_bytes: bool) -> Value {
         }
     }
 }
-fn usage(v: &Value) -> Value {
+fn usage(v: &Value, shared_billing: bool) -> Value {
     let a = v["prompt_eval_count"].as_u64().unwrap_or(0);
     let b = v["eval_count"].as_u64().unwrap_or(0);
-    json!({"prompt_tokens":a,"completion_tokens":b,"total_tokens":a+b})
+    let mut usage = json!({"prompt_tokens":a,"completion_tokens":b,"total_tokens":a+b});
+    if shared_billing {
+        // Every Engine generation creates a new inference context and decodes all
+        // prompt tokens. Shared Worker supports only plain text; no separate audio,
+        // reasoning, prediction or cached-input accounting is performed.
+        usage["prompt_tokens_details"] = json!({"cached_tokens":0,"audio_tokens":0});
+        usage["completion_tokens_details"] = json!({"reasoning_tokens":0,"audio_tokens":0,
+            "accepted_prediction_tokens":0,"rejected_prediction_tokens":0});
+    }
+    usage
 }
 
 struct Wire {
@@ -239,6 +274,7 @@ struct Wire {
     id: String,
     created: i64,
     include_usage: bool,
+    shared_billing: bool,
     extra: Option<StreamState>,
 }
 impl Wire {
@@ -261,6 +297,7 @@ impl Wire {
             ),
             created: now.unix_timestamp(),
             include_usage,
+            shared_billing: false,
             extra,
         }
     }
@@ -300,7 +337,7 @@ impl Wire {
             choice["text"] = json!(text);
         }
         let mut v = self.open(Some(choice), false);
-        v["usage"] = usage(&metrics);
+        v["usage"] = usage(&metrics, self.shared_billing);
         v
     }
     // Buffer constrained tool JSON until its syntax and function name are known.
@@ -408,7 +445,7 @@ impl Wire {
         if let Some(m) = metrics {
             if self.include_usage {
                 let mut u = self.open(None, true);
-                u["usage"] = usage(&m);
+                u["usage"] = usage(&m, self.shared_billing);
                 line.push_str(&format!("data: {u}\n\n"));
             }
             line.push_str("data: [DONE]\n\n");
@@ -457,6 +494,30 @@ mod tests {
         assert_eq!(v[2]["choices"][0]["finish_reason"], "stop");
         assert_eq!(v[3]["usage"]["total_tokens"], 6);
     }
+    #[test]
+    fn shared_worker_exact_metering_schema_in_json_and_sse() {
+        let metrics = json!({"done_reason":"stop","eval_count":2,"prompt_eval_count":4});
+        let mut w = Wire::new(Kind::OpenChat, "demo", true);
+        let local = w.full("ok", metrics.clone());
+        assert!(local["usage"].get("prompt_tokens_details").is_none());
+        w.shared_billing = true;
+        let full = w.full("ok", metrics.clone());
+        let expected = json!({"prompt_tokens":4,"completion_tokens":2,"total_tokens":6,
+            "prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0},
+            "completion_tokens_details":{"reasoning_tokens":0,"audio_tokens":0,
+                "accepted_prediction_tokens":0,"rejected_prediction_tokens":0}});
+        assert_eq!(full["usage"], expected);
+        let records = w.part(Event::Done(metrics));
+        let usage: Vec<_> = records
+            .split("\n\n")
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|v| v.get("usage").filter(|u| !u.is_null()).cloned())
+            .collect();
+        assert_eq!(usage, vec![expected]);
+        assert!(records.ends_with("data: [DONE]\n\n"));
+    }
+
     #[test]
     fn native_stream() {
         let mut w = Wire::new(Kind::Generate, "demo", false);

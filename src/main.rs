@@ -28,6 +28,8 @@ mod time_compat;
 mod tools;
 mod transport;
 mod verification;
+#[cfg(feature = "inference")]
+mod worker;
 
 use anyhow::{Context, Result, ensure};
 
@@ -49,6 +51,13 @@ fn base_url() -> String {
 async fn serve() -> Result<()> {
     #[cfg(feature = "inference")]
     cpu::require_inference_cpu()?;
+    #[cfg(not(feature = "inference"))]
+    ensure!(
+        !["PORT", "MODEL", "SHA256", "KEY_FILE", "MAX_TOKENS"]
+            .iter()
+            .any(|suffix| std::env::var_os(format!("BURNCLOUD_WORKER_{suffix}")).is_some()),
+        "this peer-only build cannot serve a shared Worker"
+    );
     let url = reqwest::Url::parse(&base_url()).context("invalid BURNCLOUD_HOST")?;
     ensure!(
         url.scheme() == "http"
@@ -90,16 +99,54 @@ async fn serve() -> Result<()> {
         .context("BURNCLOUD_MODELS is already in use by another daemon")?;
     let store = store::Store::new(root)?;
     store.network.restore().await?;
+    #[cfg(feature = "inference")]
+    let engine = engine::Engine::new()?;
+    #[cfg(feature = "inference")]
+    let worker = worker::Worker::bind(store.clone(), engine.clone()).await?;
     let app = api::router(
         store,
         #[cfg(feature = "inference")]
-        engine::Engine::new()?,
+        engine,
+        #[cfg(feature = "inference")]
+        worker.as_ref().map(|(_, w)| w.clone()),
     );
     eprintln!(
         "BurnCloud Node {} · http://{}/ui",
         env!("CARGO_PKG_VERSION"),
         listener.local_addr()?
     );
+    #[cfg(feature = "inference")]
+    if let Some((worker_listener, worker)) = worker {
+        eprintln!(
+            "BurnCloud Worker · http://{}",
+            worker_listener.local_addr()?
+        );
+        let (shutdown, local_rx) = tokio::sync::watch::channel(false);
+        let mut worker_rx = local_rx.clone();
+        let mut local_rx = local_rx;
+        let signal = tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            let _ = shutdown.send(true);
+        });
+        tokio::try_join!(
+            async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(async move {
+                        let _ = local_rx.changed().await;
+                    })
+                    .await
+            },
+            async move {
+                axum::serve(worker_listener, worker.router())
+                    .with_graceful_shutdown(async move {
+                        let _ = worker_rx.changed().await;
+                    })
+                    .await
+            }
+        )?;
+        signal.abort();
+        return Ok(());
+    }
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
