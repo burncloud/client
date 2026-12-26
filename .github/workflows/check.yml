@@ -191,6 +191,7 @@ jobs:
           test "$#" = 1
           python3 scripts/test-release-artifact.py "$1" "$1.sha256" dist/release-candidate.json
           python3 scripts/test-private-cuda-test-artifact.py
+          python3 scripts/test-select-endurance-artifact.py
       - uses: actions/upload-artifact@v4
         with:
           name: burncloud-node-ui-evidence

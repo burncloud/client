@@ -267,4 +267,6 @@ python3 -m pip install ollama==0.6.5 openai==3.76.1 anthropic==2.25.0
 python3 scripts/check_sdks.py
 ```
 
+主分支每个成功的 Rust 构建均启动一次独立 45 分钟 CPU 耐久验收：读取该次构建的原始制品并验证摘要，再从同一解压二进制执行四路并发真实文本和向量推理、过载保护、重启恢复及权重复核。需更长测试时，在主分支正常合并新增或轮换 `ci/extended-endurance-request.json` 的唯一 request_id 后，该精确主分支 SHA 的首次成功 Rust 构建会触发一次 4 小时连续推理；未变更或曾用过的 request_id、普通提交及 Rust 重跑不会触发长测。也可以在 GitHub Actions 的 `Extended main candidate endurance (4 hours CPU)` 中指定当前 main 精确 SHA 的成功 Rust run ID，明确手动触发一次。不同版本或中断的测试记录不可拼接成一次连续测试；4 小时通过不等于 24 小时、物理 GPU、公网 P2P 或生产 SLA 验收。
+
 参见 [本地验证记录](docs/verification.md)。兼容性参照 [Ollama CLI](https://docs.ollama.com/cli)、[HTTP API](https://docs.ollama.com/api/introduction)、[Modelfile](https://docs.ollama.com/modelfile)。推理依赖 [llama-cpp-rs](https://github.com/utilityai/llama-cpp-rs) 和 [llama.cpp](https://github.com/ggml-org/llama.cpp)。

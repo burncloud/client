@@ -4,6 +4,10 @@ import base64
 import json
 from pathlib import Path
 import runpy
+import os
+import sys
+import contextlib
+import io
 import subprocess
 import tempfile
 import unittest
@@ -34,6 +38,49 @@ class TestPrivate(unittest.TestCase):
             altered=bytearray(dest.read_bytes());altered[-3]^=1;(p/"tampered").write_bytes(altered)
             self.assertNotEqual(decrypt(p/"tampered","one"),0)
             with self.assertRaises(ValueError):STAGE["encrypt"](p/"plain",p/"checked.pem",dest)
+    def test_measurement_and_hard_limit(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t); binary=p/"elf"; archive=p/"archive"; cipher=p/"cipher"
+            binary.write_bytes(b"x"*33); archive.write_bytes(b"z"*22)
+            self.assertEqual(STAGE["measure_package"](binary,archive),
+                {"elf_bytes":33,"gzip_archive_bytes":22,"ciphertext_limit_bytes":250*1024*1024})
+            # Sparse files exercise the actual boundary without allocating a large payload.
+            with cipher.open("wb") as f: f.truncate(250*1024*1024)
+            STAGE["enforce_cipher_limit"](cipher)
+            self.assertEqual(STAGE["measure_package"](binary,archive,cipher)["ciphertext_bytes"],250*1024*1024)
+            with cipher.open("r+b") as f: f.truncate(250*1024*1024+1)
+            with self.assertRaisesRegex(ValueError,"262144001 bytes"):
+                STAGE["enforce_cipher_limit"](cipher)
+            cipher.write_bytes(b"")
+            with self.assertRaises(ValueError): STAGE["enforce_cipher_limit"](cipher)
+    def test_measure_only_discards_local_archive(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t); root=p/"root"; root.mkdir()
+            (root/"THIRD-PARTY-NOTICES.txt").write_text("synthetic notices")
+            toolkit=p/"toolkit"; (toolkit/"licenses"/"test").mkdir(parents=True)
+            (toolkit/"licenses"/"test"/"LICENSE").write_text("synthetic license")
+            (toolkit/"redistrib_13.0.2.json").write_text("synthetic toolkit")
+            binary=p/"elf"; binary.write_bytes(b"x"*33)
+            out=p/"output"; logs=p/"build.log"; logs.touch()
+            source="a"*40; tree="b"*40
+            def command(*args):
+                if args[-1]=="HEAD":return source
+                if args[-1]=="HEAD^{tree}":return tree
+                if args[-1]=="--untracked-files=normal":return ""
+                return "synthetic version"
+            globals_=STAGE["main"].__globals__
+            with patch.dict(globals_,{"ROOT":root,"MANIFEST_SHA":STAGE["sha"](toolkit/"redistrib_13.0.2.json"),
+                    "command":command,"validate_elf":lambda _:{"elf_sha256": "c"*64},
+                    "validate_compile":lambda *_:{},"certificate":unittest.mock.Mock(side_effect=AssertionError("no cert")),
+                    "encrypt":unittest.mock.Mock(side_effect=AssertionError("no encryption"))}), \
+                 patch.dict(os.environ,{"GITHUB_SHA":source,"GITHUB_RUN_ID":"123","GITHUB_REF":"refs/pull/1/merge"},clear=True), \
+                 patch.object(sys,"argv",["stage","--measure-only","--binary",str(binary),"--toolkit",str(toolkit),
+                    "--build-log",str(logs),"--out",str(out)]), contextlib.redirect_stdout(io.StringIO()) as printed:
+                STAGE["main"]()
+                self.assertIn('"elf_bytes": 33',printed.getvalue())
+                self.assertIn("no ciphertext or artifact created",printed.getvalue())
+            self.assertFalse(out.exists())
+            self.assertFalse(list(p.glob("cuda-private-stage-*")))
     def test_cpu_executable_is_rejected(self):
         with self.assertRaises(ValueError):STAGE["validate_elf"](Path("/usr/bin/true"))
     def test_compile_evidence_identity_and_native_arches(self):

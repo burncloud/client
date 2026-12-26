@@ -70,12 +70,24 @@ def certificate(encoded, path):
     der = subprocess.check_output(["openssl","x509","-in",str(path),"-outform","DER"],timeout=30)
     return hashlib.sha256(der).hexdigest()
 
+def measure_package(binary, archive, ciphertext=None):
+    """Report the actual byte lengths without exposing any package contents."""
+    result={"elf_bytes": binary.stat().st_size, "gzip_archive_bytes": archive.stat().st_size,
+            "ciphertext_limit_bytes": MAX_CIPHER}
+    if ciphertext is not None:
+        result["ciphertext_bytes"]=ciphertext.stat().st_size
+    return result
+
+def enforce_cipher_limit(dest):
+    size=dest.stat().st_size
+    require(0 < size <= MAX_CIPHER, f"encrypted test artifact exceeds size limit: {size} bytes (limit {MAX_CIPHER})")
+
 def encrypt(plain, cert, dest):
     require(not dest.exists(), "refuse to overwrite ciphertext")
     subprocess.run(["openssl","cms","-encrypt","-binary","-aes-256-gcm","-in",str(plain),
         "-outform","DER","-out",str(dest),"-recip",str(cert),"-keyopt","rsa_padding_mode:oaep",
         "-keyopt","rsa_oaep_md:sha256","-keyopt","rsa_mgf1_md:sha256"],check=True,timeout=300)
-    require(0 < dest.stat().st_size <= MAX_CIPHER, "encrypted test artifact exceeds size limit")
+    enforce_cipher_limit(dest)
 
 def authorized_recipient(root, event, ref, before, source, manual):
     """Return certificate base64 only for an explicit manual run or new main cert."""
@@ -119,16 +131,20 @@ def main():
     p.add_argument("--toolkit",type=Path,required=True)
     p.add_argument("--build-log",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--measure-only",action="store_true",help="Measure a disposable local archive only; no recipient, ciphertext, upload or output directory")
     a=p.parse_args()
-    require(os.environ.get("GITHUB_REF")=="refs/heads/main","only explicitly authorized main test")
+    if not a.measure_only:
+        require(os.environ.get("GITHUB_REF")=="refs/heads/main","only explicitly authorized main test")
     source=command("git","-C",str(ROOT),"rev-parse","HEAD")
     tree=command("git","-C",str(ROOT),"rev-parse","HEAD^{tree}")
     run=os.environ.get("GITHUB_RUN_ID","")
     require(source==os.environ.get("GITHUB_SHA") and re.fullmatch(r"[0-9a-f]{40}",source) and run.isdecimal(),"wrong exact run/source")
     require(not command("git","-C",str(ROOT),"status","--porcelain","--untracked-files=normal"),"dirty source")
-    encoded=authorized_recipient(ROOT,os.environ.get("GITHUB_EVENT_NAME",""),os.environ.get("GITHUB_REF",""),
-        os.environ.get("GITHUB_EVENT_BEFORE",""),source,os.environ.get("RECIPIENT_CERT_B64",""))
-    require(encoded is not None and encoded==os.environ.get("RECIPIENT_CERT_B64"),"no explicitly authorized recipient for this run")
+    encoded=None
+    if not a.measure_only:
+        encoded=authorized_recipient(ROOT,os.environ.get("GITHUB_EVENT_NAME",""),os.environ.get("GITHUB_REF",""),
+            os.environ.get("GITHUB_EVENT_BEFORE",""),source,os.environ.get("RECIPIENT_CERT_B64",""))
+        require(encoded is not None and encoded==os.environ.get("RECIPIENT_CERT_B64"),"no explicitly authorized recipient for this run")
     require(not a.out.exists(),"output must not already exist")
     require(not a.binary.is_symlink(), "binary symlink refused")
     binary=a.binary.resolve(strict=True); toolkit=a.toolkit.resolve(strict=True)
@@ -139,7 +155,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cuda-private-stage-",dir=a.out.parent) as tmp:
         work=Path(tmp); stage=work/"candidate"; stage.mkdir(mode=0o700)
         cert=work/"recipient.pem"
-        fingerprint=certificate(encoded,cert)
+        # A diagnostic archive has no authorized recipient and never leaves this temp directory.
+        # The placeholder changes only the 64-character certificate fingerprint field.
+        fingerprint="0"*64 if a.measure_only else certificate(encoded,cert)
         shutil.copy2(binary,stage/"burncloud")
         shutil.copy2(ROOT/"THIRD-PARTY-NOTICES.txt",stage/"THIRD-PARTY-NOTICES.txt")
         licenses=toolkit/"licenses"
@@ -163,9 +181,18 @@ def main():
         (stage/"SHA256SUMS").write_text("".join(f"{sha(p)}  {p.relative_to(stage).as_posix()}\n" for p in entries))
         archive=work/"candidate.tar.gz"
         with tarfile.open(archive,"w:gz") as tar: tar.add(stage,arcname="candidate")
-        a.out.mkdir()
-        encrypted=a.out/"candidate.cms"
+        print("CUDA package measurement: "+json.dumps(measure_package(binary,archive),sort_keys=True),flush=True)
+        if a.measure_only:
+            print("Measurement only: hypothetical gzip archive, no ciphertext or artifact created.")
+            return
+        # Ciphertext is also temporary until it passes the hard limit. A rejected payload
+        # must leave no publishable output directory, even if called outside CI.
+        encrypted=work/"candidate.cms"
         encrypt(archive,cert,encrypted)
+        print("CUDA encrypted measurement: "+json.dumps(measure_package(binary,archive,encrypted),sort_keys=True),flush=True)
+        a.out.mkdir()
+        shutil.move(encrypted,a.out/"candidate.cms")
+        encrypted=a.out/"candidate.cms"
         transport={**record,"encrypted_sha256":sha(encrypted),"encrypted_bytes":encrypted.stat().st_size,
                    "inner_archive_sha256":sha(archive),"format":"CMS AuthEnvelopedData AES-256-GCM RSA-OAEP SHA-256"}
         (a.out/"transport.json").write_text(json.dumps(transport,indent=2)+"\n")
