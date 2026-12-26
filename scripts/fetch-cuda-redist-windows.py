@@ -73,7 +73,7 @@ def extract(component, archive, expected_root, toolkit, budget, layout):
         planned = []
         for entry in entries:
             if entry.orig_filename != entry.filename:
-                raise ValueError("ZIP filename contains NUL")
+                raise ValueError("ZIP filename was truncated or normalized")
             parts = safe_parts(entry.filename)
             if parts[0] != expected_root:
                 raise ValueError("unexpected ZIP root")

@@ -55,9 +55,30 @@ class ExtractTests(unittest.TestCase):
     def test_invalid_paths(self):
         for invalid in ("/root/include/f", "root/include/../f", "root/include/C:foo",
                         "root/include/aux.txt", "root/include/f.", "root/include/f ",
-                        "root/include/a\\b", "root/include//f", "other/include/test"):
+                        "root/include//f", "other/include/test"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.extract([(invalid, "test")])
+
+    def test_raw_invalid_filename_even_on_windows(self):
+        # ZipInfo normalizes backslashes on Windows when WRITING a ZIP.
+        # Patch both raw filename records, not the host-normalized fixture.
+        for raw in (b"root/include/a\\b", b"root/include/a\x00b"):
+            with self.subTest(raw=raw):
+                archive = self.root / "raw.zip"
+                placeholder = b"root/include/a_b"
+                with zipfile.ZipFile(archive, "w") as package:
+                    package.writestr("root/LICENSE", "license")
+                    package.writestr(placeholder.decode("ascii"), "test")
+                data = archive.read_bytes()
+                self.assertEqual(data.count(placeholder), 2)
+                self.assertEqual(len(raw), len(placeholder))
+                archive.write_bytes(data.replace(placeholder, raw))
+                with zipfile.ZipFile(archive) as package:
+                    self.assertEqual(package.infolist()[1].orig_filename.encode("ascii"), raw)
+                with self.assertRaises(ValueError):
+                    M["extract"]("cuda_crt", archive, "root", self.toolkit,
+                                 self.budget, self.layout)
+                self.assertEqual(list(self.toolkit.iterdir()), [])
 
     def test_case_or_duplicate_or_directory(self):
         for names in (("root/include/f", "root/include/F"),
