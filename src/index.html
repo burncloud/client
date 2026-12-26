@@ -153,6 +153,13 @@ dialog footer{margin-top:20px}
 #smartRows .modelRow>div{min-width:0}
 #smartRows .modelRow button{padding:7px 10px;font-size:13px;border:1px solid var(--line)}
 #smartStatus.ready{color:var(--online)}
+#ownerPanel{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--side)}
+#ownerPanel h3{margin:0;font-size:14px}
+#ownerState,#ownerCounts,#ownerNote{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+#ownerState.ready{color:var(--online)}
+#ownerButtons{display:flex;gap:8px;flex-wrap:wrap}
+#ownerButtons button{padding:7px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px}
+
 #manager .modelRow>button:first-child{text-align:left;justify-content:flex-start;padding:7px 4px}
 #manager button.load{font-size:13px;font-weight:500;padding:6px 10px;gap:5px;border:1px solid var(--line)}
 #manager button.load .icon{width:15px;height:15px}
@@ -306,6 +313,17 @@ dialog footer{margin-top:20px}
 </main>
 <dialog id="manager">
  <header class="row between"><h2 data-t="管理模型|Manage models"></h2><button class="square close" data-icon="close" data-label="关闭|Close"></button></header>
+ <div id="ownerPanel">
+  <h3 data-t="节点接单控制|Node intake control"></h3>
+  <p id="ownerState" role="status" aria-live="polite" data-t="尚未检测|Not checked"></p>
+  <p id="ownerCounts" class="muted"></p>
+  <div id="ownerButtons">
+   <button id="ownerPause" type="button" disabled data-t="暂停接单|Pause intake"></button>
+   <button id="ownerResume" type="button" disabled data-t="恢复接单|Resume intake"></button>
+   <button id="ownerRefresh" type="button" data-t="刷新状态|Refresh status"></button>
+  </div>
+  <p id="ownerNote" class="muted" data-t="仅控制本机推理及预加载；已接单的任务继续，不代表已释放显存。|Controls local inference and preloads only. Admitted work continues; drained does not prove GPU memory release."></p>
+ </div>
  <div id="smartPanel">
   <div class="row between"><h3 data-t="智能部署 · 入门模型|Smart deploy · starter models"></h3>
    <button id="smartRefresh" class="square muted" data-icon="refresh" data-label="检测硬件并推荐|Check hardware and recommend"></button></div>
@@ -528,6 +546,7 @@ function language() {
   renderModels();
   renderHistory();
   if (!working) renderThread();
+  renderOwner();
 }
 $('lang').onclick = () => { english = !english; write('english',english); language(); };
 $('theme').onclick = () => { dark = !dark; write('dark',dark); theme(); };
@@ -718,6 +737,95 @@ async function manageModel(m, task) {
     await refresh();
   } catch(e) { $('managementError').textContent=e.message; }
 }
+// Owner intake is local-only and opt-in. Display only confirmed worker state;
+// never infer GPU utilization from drain counters or automatically change intake.
+let ownerSnapshot=null, ownerEpoch=0, ownerTimer=null, ownerBusy=false, ownerRead=null,ownerMessage=null;
+function validOwnerReport(report) {
+  const st=report?.state;
+  if(!st||typeof st.accepting_new_work!=='boolean'||typeof report.drained!=='boolean')return false;
+  const counters=['queued','active','queue_capacity','accepted','completed','failed','canceled_before_start','rejected_draining','rejected_queue'];
+  if(!counters.every(k=>Number.isSafeInteger(st[k])&&st[k]>=0)||st.queued>st.queue_capacity)return false;
+  return report.drained===(!st.accepting_new_work&&st.queued===0&&st.active===0);
+}
+function renderOwner() {
+  const st=ownerSnapshot?.state;
+  $('ownerPause').disabled=ownerBusy||!st||!st.accepting_new_work;
+  $('ownerResume').disabled=ownerBusy||!st||st.accepting_new_work;
+  $('ownerRefresh').disabled=ownerBusy||!!ownerRead;
+  const status=$('ownerState'),counts=$('ownerCounts');
+  status.className='muted';
+  if(ownerBusy){status.textContent=t('正在确认接单状态…|Confirming intake state…');counts.textContent='';return;}
+  if(!st){status.textContent=ownerMessage?t(ownerMessage):t('接单状态未知|Intake state unknown');counts.textContent='';return;}
+  status.textContent=st.accepting_new_work?t('正在接收新任务|Accepting new work'):
+    ownerSnapshot.drained?t('已暂停，所有已接任务完成|Paused; admitted work finished'):
+    t('暂停接单，等待已接任务完成|Paused; draining admitted work');
+  if(st.accepting_new_work||ownerSnapshot.drained)status.className='ready';
+  counts.textContent=t('执行中|Active')+' '+st.active+' · '+t('队列|Queued')+' '+st.queued+'/'+st.queue_capacity+' · '+
+    t('已完成|Completed')+' '+st.completed+' · '+t('暂停拒绝|Rejected while paused')+' '+st.rejected_draining+' · '+t('队列满拒绝|Rejected queue full')+' '+st.rejected_queue;
+}
+function scheduleOwner(epoch) {
+  clearTimeout(ownerTimer);ownerTimer=null;
+  if(epoch===ownerEpoch&&$('manager').open&&!ownerBusy)
+    ownerTimer=setTimeout(()=>refreshOwner(epoch),1500);
+}
+async function refreshOwner(epoch=ownerEpoch) {
+  if(epoch!==ownerEpoch||!$('manager').open||ownerBusy||ownerRead)return;
+  clearTimeout(ownerTimer);ownerTimer=null;
+  const reader=new AbortController();ownerRead=reader;
+  const timeout=setTimeout(()=>reader.abort(),5000);
+  renderOwner();
+  try {
+    const report=await (await api('admission',undefined,undefined,reader.signal)).json();
+    if(ownerRead!==reader||epoch!==ownerEpoch)return;
+    if(!validOwnerReport(report))throw new Error('invalid intake status');
+    ownerSnapshot=report;ownerMessage=null;
+  } catch(_) {
+    if(ownerRead!==reader||epoch!==ownerEpoch)return;
+    ownerSnapshot=null;
+    // Keep translations out of server-controlled error text.
+    ownerMessage='接单状态未确认；请刷新重试。|Intake unconfirmed; refresh to retry.';
+  } finally {
+    clearTimeout(timeout);
+    if(ownerRead===reader){ownerRead=null;if(epoch===ownerEpoch){renderOwner();scheduleOwner(epoch);}}
+  }
+}
+async function setOwnerIntake(accepting) {
+  if(ownerBusy||!ownerSnapshot||!$('manager').open||ownerSnapshot.state.accepting_new_work===accepting)return;
+  if(!confirm(accepting?t('恢复接收本机新任务？|Resume accepting new local work?'):
+      t('暂停接受新任务？已接单任务会继续完成。|Pause new work? Admitted tasks will finish.')))return;
+  clearTimeout(ownerTimer);ownerTimer=null;
+  const existing=ownerRead;ownerRead=null;existing?.abort();
+  const epoch=ownerEpoch, controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  ownerBusy=true;ownerSnapshot=null;ownerMessage=null;renderOwner();
+  try {
+    const report=await (await api('admission',{accepting_new_work:accepting},'POST',controller.signal)).json();
+    if(epoch!==ownerEpoch)return;
+    if(!validOwnerReport(report)||report.state.accepting_new_work!==accepting)throw new Error('unconfirmed intake change');
+    ownerSnapshot=report;
+  } catch(_) {
+    if(epoch===ownerEpoch){
+      ownerSnapshot=null;
+      ownerMessage='更改结果未确认；正在重新读取状态。|Change unconfirmed; rechecking state.';
+    }
+  } finally {
+    clearTimeout(timeout);ownerBusy=false;
+    renderOwner();
+    if($('manager').open){if(epoch!==ownerEpoch)refreshOwner(ownerEpoch);else scheduleOwner(epoch);}
+  }
+}
+function startOwner() {
+  ++ownerEpoch;clearTimeout(ownerTimer);ownerTimer=null;
+  const existing=ownerRead;ownerRead=null;existing?.abort();ownerSnapshot=null;ownerMessage=null;
+  renderOwner();refreshOwner();
+}
+function stopOwner() {
+  ++ownerEpoch;clearTimeout(ownerTimer);ownerTimer=null;
+  const existing=ownerRead;ownerRead=null;existing?.abort();ownerSnapshot=null;ownerMessage=null;renderOwner();
+}
+$('ownerPause').onclick=()=>setOwnerIntake(false);
+$('ownerResume').onclick=()=>setOwnerIntake(true);
+$('ownerRefresh').onclick=()=>refreshOwner();
 // Smart-deploy uses the server's curated starter plan only; the browser
 // neither discovers arbitrary URLs nor treats a requested GPU as measured.
 const starterPins = {
@@ -858,8 +966,10 @@ function manager() {
   $('manager').showModal();
   refresh();
   refreshSmart();
+  startOwner();
 }
 $('manager').onclose = () => {
+  stopOwner();
   $('introPull').append($('pullPanel'));
   layout();
 };
