@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Generate/check the additional notices for the locked Windows CPU target."""
 import argparse
+import difflib
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tarfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = 'x86_64-pc-windows-msvc'
@@ -18,6 +21,45 @@ def cargo(*args):
     return subprocess.check_output(['cargo', *args], cwd=ROOT, text=True, encoding='utf-8')
 
 
+def locked_notice_files(package, lock):
+    """Read the publisher's exact lock-pinned crate, not a host-specific unpack."""
+    name, version = package['name'], package['version']
+    pin = lock[(name, version)]
+    if not package['source'].startswith('registry+') or pin['source'] != package['source']:
+        raise ValueError(f'unsupported notice package source: {name} {version}')
+    folder = Path(package['manifest_path']).parent
+    registry = folder.parent.parent
+    if registry.name != 'src' or folder.name != f'{name}-{version}':
+        raise ValueError(f'unexpected registry source layout: {name} {version}')
+    archive = registry.parent / 'cache' / folder.parent.name / f'{name}-{version}.crate'
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != pin['checksum']:
+        raise ValueError(f'locked crate checksum mismatch: {name} {version}')
+    explicit = PurePosixPath(package['license_file']) if package.get('license_file') else None
+    notices = {}
+    with tarfile.open(archive, 'r:gz') as tar:
+        for member in tar:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or '..' in path.parts or path.parts[:1] != (folder.name,):
+                raise ValueError(f'invalid locked crate path: {name} {member.name}')
+            if len(path.parts) < 2:
+                continue
+            relative = PurePosixPath(*path.parts[1:])
+            if not (NOTICE.fullmatch(relative.name) or relative == explicit) or member.isdir():
+                continue
+            if not member.isfile() or relative in notices or not 0 < member.size <= 500_000:
+                raise ValueError(f'invalid notice file: {name} {relative}')
+            with tar.extractfile(member) as stream:
+                raw = stream.read()
+            if len(raw) != member.size:
+                raise ValueError(f'incomplete notice file: {name} {relative}')
+            notices[relative] = raw
+    if explicit is not None and explicit not in notices:
+        raise ValueError(f'missing declared license file: {name} {explicit}')
+    if not notices or not package.get('license'):
+        raise ValueError(f'missing license metadata or files: {name} {version}')
+    return sorted(notices.items(), key=lambda entry: entry[0].as_posix())
+
+
 def render():
     existing = set(re.findall(r'^([\w.-]+) v([\w.+-]+) \|',
                               (ROOT / 'THIRD-PARTY-NOTICES.txt').read_text(encoding='utf-8'), re.M))
@@ -28,6 +70,8 @@ def render():
     metadata = json.loads(cargo('metadata', '--locked', '--format-version', '1', '--filter-platform', TARGET))
     packages = {(p['name'], p['version']):p for p in metadata['packages']}
     missing = sorted(target - existing)
+    lock = {(p['name'], p['version']):p for p in tomllib.loads(
+        (ROOT / 'Cargo.lock').read_text(encoding='utf-8'))['package']}
     sections = {}
     lines = ['BurnCloud Node | Windows x64 CPU pilot supplementary third-party notices', '',
              'Read alongside THIRD-PARTY-NOTICES.txt (includes Rust 1.92 standard library and llama.cpp).',
@@ -37,24 +81,13 @@ def render():
              'Package | Declared license | Exact package notice file(s)', '']
     for name, version in missing:
         p = packages[(name, version)]
-        folder = Path(p['manifest_path']).parent
-        files = {f for f in folder.rglob('*') if f.is_file() and NOTICE.fullmatch(f.name)}
-        if p.get('license_file'):
-            files.add(folder / p['license_file'])
-        if not files or not p.get('license'):
-            raise ValueError(f'missing license metadata or files: {name} {version}')
         references = []
-        for f in sorted(files, key=lambda f: f.relative_to(folder).as_posix()):
-            if f.is_symlink() or not f.resolve().is_relative_to(folder.resolve()):
-                raise ValueError(f'notice escapes pinned package: {name} {f.name}')
-            raw = f.read_bytes()
-            if not raw or len(raw) > 500_000:
-                raise ValueError(f'invalid notice file: {name} {f.name}')
+        for relative, raw in locked_notice_files(p, lock):
             sha = hashlib.sha256(raw).hexdigest()
             text = raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')
             if sha not in sections:
                 sections[sha] = (f'W{len(sections)+1:03d}', text)
-            references.append(f"{sections[sha][0]} ({f.relative_to(folder).as_posix()})")
+            references.append(f"{sections[sha][0]} ({relative.as_posix()})")
         lines.append(f"{name} v{version} | {p['license']} | {', '.join(references)}")
     for sha, (label, text) in sections.items():
         lines.extend(('', f'===== {label} | Original SHA-256 {sha} =====', '', text.rstrip('\n')))
@@ -67,7 +100,15 @@ if __name__ == '__main__':
     args = parser.parse_args()
     generated = render()
     if args.check:
-        if not OUTPUT.is_file() or OUTPUT.read_bytes().replace(b'\r\n', b'\n') != generated:
+        expected = OUTPUT.read_bytes().replace(b'\r\n', b'\n') if OUTPUT.is_file() else b''
+        if expected != generated:
+            print('Committed notice SHA-256:', hashlib.sha256(expected).hexdigest())
+            print('Computed notice SHA-256:', hashlib.sha256(generated).hexdigest())
+            # Give CI a bounded, useful diagnostic without exposing machine paths.
+            for line in list(difflib.unified_diff(
+                    expected.decode('utf-8').splitlines(), generated.decode('utf-8').splitlines(),
+                    fromfile='committed', tofile='computed', n=1))[:100]:
+                print(line.encode('ascii', 'backslashreplace').decode('ascii'))
             raise SystemExit('Windows notice inventory mismatch; regenerate and review before shipping')
         print('Locked Windows supplemental notice inventory verified')
     else:

@@ -10,6 +10,7 @@ on:
       - 'scripts/test-native-cpu-pilot.py'
       - 'scripts/test-runtime-resilience.py'
       - 'scripts/windows-notices.py'
+      - 'scripts/test-windows-notices.py'
       - 'THIRD-PARTY-NOTICES.txt'
       - 'WINDOWS-THIRD-PARTY-NOTICES.txt'
   pull_request:
@@ -22,6 +23,7 @@ on:
       - 'scripts/test-native-cpu-pilot.py'
       - 'scripts/test-runtime-resilience.py'
       - 'scripts/windows-notices.py'
+      - 'scripts/test-windows-notices.py'
       - 'THIRD-PARTY-NOTICES.txt'
       - 'WINDOWS-THIRD-PARTY-NOTICES.txt'
   workflow_dispatch:
@@ -51,6 +53,13 @@ jobs:
           rustc --version
           cmake --version
           python --version
+      - name: Verify locked notice sources before expensive compilation
+        shell: pwsh
+        run: |
+          python scripts/test-windows-notices.py
+          if ($LASTEXITCODE -ne 0) { throw 'notice reader controls failed' }
+          python scripts/windows-notices.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'native Windows notice coverage unverified' }
       - name: Windows seed/local-only checks
         shell: pwsh
         run: |
